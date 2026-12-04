@@ -474,6 +474,9 @@ class ServerController:
                                       ["localhost", "127.0.0.1", "::1", ip],
                                       lan_http_only=True, trusted_local_gateway=True)
             else:
+                # An old BAT server can bind a different local interface on
+                # the same port; do not run two backends against one database.
+                ensure_internet_ports_idle()
                 httpd = server.Server((host, gateway.PUBLIC_PORT), database,
                                       ["localhost", "127.0.0.1", "::1", host], lan_http_only=True)
             if stop.is_set():

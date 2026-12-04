@@ -174,6 +174,11 @@ def main(bundle):
                 assert hashlib.sha256((ca / name).read_bytes()).hexdigest() == digest, name
             assert gateway.load_authority(expected) == root_der
 
+            app.public_ip.set("1.1.1.1")
+            app.start_server()
+            assert not app.controller.active(), "The server silently started using an outdated IP"
+            assert any(title == "IP изменён" for title, _text in infos)
+            app.public_ip.set("8.8.8.8")
             app.start_server()
             pump(lambda: app.current_url is not None, "starting actual HTTPS server", 100)
             assert app.status.get() == "Сервер работает"

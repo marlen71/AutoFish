@@ -442,8 +442,9 @@ class ManagerWindow:
         except Exception as exc:
             messagebox.showerror("LAN-клиент", str(exc), parent=self.root)
             return
+        loopback_note = "\n\n127.0.0.1 работает только на этом компьютере. На других ПК клиент обратится к самому себе." if server.loopback_bind(host) else ""
         if not messagebox.askyesno("Незащищённый LAN",
-                "HTTP не шифрует пароли и токены. Используйте только доверенную LAN и не открывайте этот порт в интернет. Продолжить?",
+                "HTTP не шифрует пароли и токены. Используйте только доверенную LAN и не открывайте этот порт в интернет." + loopback_note + "\n\nПродолжить?",
                 parent=self.root):
             return
         self._save_lan(host)
@@ -471,17 +472,23 @@ class ManagerWindow:
             except ValueError as exc:
                 messagebox.showerror("LAN-сервер", str(exc), parent=self.root)
                 return
+            loopback_note = "\n\n127.0.0.1 доступен только на этом компьютере, а не из локальной сети." if server.loopback_bind(host) else ""
             if not messagebox.askyesno("Незащищённый LAN",
-                    "HTTP не шифрует пароли и токены. Не используйте общедоступную сеть и не пробрасывайте порт в интернет. Запустить?",
+                    "HTTP не шифрует пароли и токены. Не используйте общедоступную сеть и не пробрасывайте порт в интернет." + loopback_note + "\n\nЗапустить?",
                     parent=self.root):
                 return
             self._save_lan(host)
         else:
             try:
-                gateway.read_settings()
+                saved_ip, _digest = gateway.read_settings()
             except ValueError:
                 messagebox.showinfo("Сначала настройте HTTPS", "Откройте вкладку «Настройка подключения», введите публичный IPv4 "
                     "и нажмите «Настроить HTTPS и создать клиент». Если TLS-данные повреждены, сначала восстановите защищённую копию; не удаляйте data.", parent=self.root)
+                self.tabs.select(1)
+                return
+            if self.public_ip.get().strip() != saved_ip:
+                messagebox.showinfo("IP изменён", "В поле указан другой IP, чем в сохранённых настройках. Сначала нажмите «Настроить HTTPS и создать клиент». "
+                    "При смене IP пользователям понадобится новый настроенный клиент.", parent=self.root)
                 self.tabs.select(1)
                 return
         try:
