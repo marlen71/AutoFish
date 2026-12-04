@@ -1,5 +1,6 @@
 """Safety and integration tests for the single-file server manager."""
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -181,7 +182,7 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual((backup / "internet-gateway" / "caddy-data" / "caddy" / "pki" / "root.key").read_bytes(), b"private key fixture")
         self.assertFalse((backup / "internet-gateway" / "cache.zip").exists())
         self.assertEqual(key.read_bytes(), b"private key fixture")
-        with sqlite3.connect(str(backup / "rmacro.db")) as db:
+        with contextlib.closing(sqlite3.connect(str(backup / "rmacro.db"))) as db:
             self.assertEqual(db.execute("SELECT username FROM admins").fetchone()[0], "owner")
         self.assertNotIn(b"a strong secret password", (backup / "rmacro.db").read_bytes())
         if os.name != "nt":

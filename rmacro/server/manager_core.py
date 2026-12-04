@@ -71,7 +71,7 @@ def verify_components(bundle=None, all_architectures=False):
     for name in ("index.html", "app.js", "style.css", "logo.png", "mark.png", "favicon.ico"):
         if not (RESOURCE_ROOT / "static" / name).is_file():
             raise ValueError("Встроенная веб-панель неполная. Скачайте серверное приложение заново.")
-    with sqlite3.connect(":memory:") as db:
+    with contextlib.closing(sqlite3.connect(":memory:")) as db:
         if db.execute("SELECT 1").fetchone()[0] != 1:
             raise ValueError("Встроенный SQLite не работает.")
     ssl.create_default_context()
