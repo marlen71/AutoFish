@@ -209,9 +209,18 @@ def powershell_error_detail(data):
     return text[:600]
 
 
+def subprocess_flags():
+    """A frozen GUI has no console; do not flash console windows for helpers."""
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0) if getattr(sys, "frozen", False) else 0
+
+
 def restrict_authority():
     """Protect all Caddy keys before creation; Windows chmod does not set ACLs."""
-    directory = STATE / "caddy-data"
+    protect_private_directory(STATE / "caddy-data")
+
+
+def protect_private_directory(directory):
+    """Restrict a private tree before secrets are written and verify its DACL."""
     directory.mkdir(parents=True, exist_ok=True)
     if os.name != "nt":
         directory.chmod(0o700)
@@ -290,7 +299,8 @@ try {
     encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
     try:
         subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-                       env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=30)
+                       env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=30,
+                       creationflags=subprocess_flags())
     except (OSError, subprocess.SubprocessError) as exc:
         detail = powershell_error_detail(getattr(exc, "stderr", b""))
         suffix = (" Подробности: " + detail) if detail else ""
@@ -384,7 +394,7 @@ def provision_authority(executable, ip):
         # validate provisions the PKI but does not start listeners or contact ACME.
         result = subprocess.run([str(executable), "validate", "--config", str(bootstrap), "--adapter", "caddyfile"],
                                 cwd=str(ROOT), env=caddy_environment(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                timeout=60)
+                                timeout=60, creationflags=subprocess_flags())
         if result.returncode:
             raise ValueError("Не удалось создать внутренний сертификат через проверенный Caddy.")
         root = directory / "root.crt"
@@ -407,20 +417,41 @@ def provision_authority(executable, ip):
             pass
 
 
-def setup(configure_loader):
-    print("HTTPS через публичный IPv4: встроенный сертификат создаётся автоматически, без Let's Encrypt и порта 80.")
-    print("Нужен доступный извне TCP 8765. Остановите сервер перед настройкой.")
-    print("Админ-панель при таком запуске доступна только на серверном ПК.")
-    ip = public_ipv4(input("Публичный IPv4 сервера (без порта): "))
-    source = input("Путь к распакованному EternalCore.exe нового клиентского архива: ").strip().strip('"')
+def validate_client_source(source):
     if not source or not Path(source).expanduser().is_file():
         raise ValueError("Укажите существующий EternalCore.exe из распакованного клиентского архива.")
     source_path = Path(source).expanduser()
     if source_path.stat().st_size > MAX_EXECUTABLE:
         raise ValueError("Исходный EXE слишком велик.")
     image = source_path.read_bytes()
-    if not image.startswith(b"MZ") or "RMACRO_TLS_V2".encode("utf-16le") not in image:
+    if (not image.startswith(b"MZ") or "RMACRO_URL_V1".encode("utf-16le") not in image or
+            "RMACRO_TLS_V2".encode("utf-16le") not in image):
         raise ValueError("Выберите новый EternalCore.exe с поддержкой защищённого интернет-подключения.")
+    return source_path
+
+
+def configure_with_verified_archive(ip, source, configure_loader):
+    """Use the same fail-closed setup for both the console and desktop app."""
+    ip = public_ipv4(ip)
+    source_path = validate_client_source(source)
+    filename, expected_hash = archive_for_platform()
+    executable = STATE / "bin" / "caddy.exe"
+    extract_verified_archive(STATE / filename, expected_hash, executable)
+    root = provision_authority(executable, ip)
+    digest = hashlib.sha256(root).hexdigest()
+    destination = ROOT / "configured-client" / ("internet-" + uuid.uuid4().hex[:12]) / "EternalCore.exe"
+    configure_loader(source_path, destination, "https://%s:%d" % (ip, PUBLIC_PORT), root)
+    atomic_text(SETTINGS, json.dumps({"version": 2, "ipv4": ip, "ca_sha256": digest}, ensure_ascii=True, indent=2) + "\n")
+    return destination
+
+
+def setup(configure_loader):
+    print("HTTPS через публичный IPv4: встроенный сертификат создаётся автоматически, без Let's Encrypt и порта 80.")
+    print("Нужен доступный извне TCP 8765. Остановите сервер перед настройкой.")
+    print("Админ-панель при таком запуске доступна только на серверном ПК.")
+    ip = public_ipv4(input("Публичный IPv4 сервера (без порта): "))
+    source = input("Путь к распакованному EternalCore.exe нового клиентского архива: ").strip().strip('"')
+    validate_client_source(source)
     filename, expected_hash = archive_for_platform()
     archive = STATE / filename
     if not archive.is_file() or sha256_file(archive) != expected_hash:
@@ -438,15 +469,8 @@ def setup(configure_loader):
             print("Не распаковывая, положите его в " + str(archive) + " и снова запустите настройку.")
             print("Требуемый SHA-256: " + expected_hash)
             raise
-    # Validate the archive before writing a new client or replacing settings.
-    executable = STATE / "bin" / "caddy.exe"
-    extract_verified_archive(archive, expected_hash, executable)
     print("Создание или проверка внутреннего сертификата...")
-    root = provision_authority(executable, ip)
-    digest = hashlib.sha256(root).hexdigest()
-    destination = ROOT / "configured-client" / ("internet-" + uuid.uuid4().hex[:12]) / "EternalCore.exe"
-    configure_loader(source, destination, "https://%s:%d" % (ip, PUBLIC_PORT), root)
-    atomic_text(SETTINGS, json.dumps({"version": 2, "ipv4": ip, "ca_sha256": digest}, ensure_ascii=True, indent=2) + "\n")
+    destination = configure_with_verified_archive(ip, source, configure_loader)
     print("\nГотово. Настроенный EXE: " + str(destination))
     print("Раздайте эту копию в клиентском комплекте. Старые клиенты не знают новый сертификат.")
     print("Настройте порт 8765 и запустите START-INTERNET.bat.")

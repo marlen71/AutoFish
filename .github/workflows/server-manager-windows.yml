@@ -1,0 +1,143 @@
+name: Eternal Core Server Manager for Windows
+
+on:
+  push:
+    branches:
+      - '**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.9'
+
+      - name: Test server and manager safety
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $output = & python -m unittest discover -s rmacro/tests -v 2>&1
+          $result = $LASTEXITCODE
+          $ErrorActionPreference = 'Stop'
+          foreach ($line in $output) { Write-Host $line }
+          if ($result -ne 0) {
+            $detail = ($output | Out-String)
+            if ($detail.Length -gt 3000) { $detail = $detail.Substring($detail.Length - 3000) }
+            $detail = $detail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=Server manager tests::$detail"
+            throw "Server safety tests failed: $result"
+          }
+
+      - name: Build standalone server manager with pinned components
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .\Build-ServerManager.ps1
+
+      - name: Test real GUI, HTTPS, CA reuse, backup and cleanup
+        shell: powershell
+        timeout-minutes: 8
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $env:PYTHONUTF8 = '1'
+          $output = & python .\rmacro\tests\Smoke-ServerManager.py .\dist\server-manager-build\bundle 2>&1
+          $result = $LASTEXITCODE
+          $ErrorActionPreference = 'Stop'
+          foreach ($line in $output) { Write-Host $line }
+          if ($result -ne 0) {
+            $detail = ($output | Out-String)
+            if ($detail.Length -gt 3000) { $detail = $detail.Substring($detail.Length - 3000) }
+            $detail = $detail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=Server manager GUI integration::$detail"
+            throw "GUI integration failed: $result"
+          }
+
+      - name: Test packaged EXE without installed Python
+        shell: powershell
+        timeout-minutes: 5
+        env:
+          SERVER_MANAGER_SCREENSHOT_DIR: ${{ runner.temp }}/server-manager-screenshots
+        run: .\rmacro\tests\Smoke-ServerManagerExe.ps1
+
+      - name: Keep GUI screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-manager-screenshot
+          path: ${{ runner.temp }}/server-manager-screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Package and verify server application
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $PWD 'dist\EternalCore-Server.exe'
+          $version = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Unexpected server manager version: $version" }
+          $declared = & python -c "import sys; sys.path.insert(0, 'rmacro/server'); import manager_core; print(manager_core.MANAGER_VERSION)"
+          if ($LASTEXITCODE -ne 0 -or $declared -ne $version) { throw 'Server manager executable and source versions do not match.' }
+          $stage = Join-Path $env:RUNNER_TEMP 'server-manager-stage'
+          $assets = Join-Path $env:RUNNER_TEMP 'server-manager-assets'
+          $verify = Join-Path $env:RUNNER_TEMP 'server-manager-verify'
+          New-Item -ItemType Directory -Path $stage, $assets -Force | Out-Null
+          Copy-Item -LiteralPath $exe -Destination (Join-Path $stage 'EternalCore-Server.exe')
+          Copy-Item -LiteralPath 'docs\SERVER-MANAGER-INSTRUCTIONS.txt' -Destination (Join-Path $stage 'INSTRUCTIONS.txt')
+          Copy-Item -LiteralPath 'rmacro\server\licenses\THIRD-PARTY-LICENSES.txt' -Destination (Join-Path $stage 'THIRD-PARTY-LICENSES.txt')
+          $zipName = "EternalCore-Server-Manager-v$version-Windows.zip"
+          $zip = Join-Path $assets $zipName
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal
+          Copy-Item -LiteralPath $exe -Destination (Join-Path $assets 'EternalCore-Server.exe')
+          Expand-Archive -LiteralPath $zip -DestinationPath $verify
+          foreach ($name in @('EternalCore-Server.exe', 'INSTRUCTIONS.txt', 'THIRD-PARTY-LICENSES.txt')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $verify $name) -PathType Leaf)) { throw "Missing server-manager package file: $name" }
+          }
+          if (@(Get-ChildItem $verify -Recurse -File).Count -ne 3) { throw 'Unexpected files or private state in server-manager package.' }
+          $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-FileHash -LiteralPath (Join-Path $verify 'EternalCore-Server.exe') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $exeHash) { throw 'Packaged EXE hash mismatch.' }
+          $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $checksums = "$exeHash  EternalCore-Server.exe`r`n$zipHash  $zipName`r`n"
+          [IO.File]::WriteAllText((Join-Path $assets 'SHA256SUMS-server-manager.txt'), $checksums, [Text.Encoding]::ASCII)
+          Write-Output "::notice title=Verified server manager package::Version $version; EXE $exeHash; ZIP $zipHash; no database, TLS keys, or owner settings."
+
+      - name: Keep tested server application
+        uses: actions/upload-artifact@v4
+        with:
+          name: eternal-core-server-manager
+          path: ${{ runner.temp }}/server-manager-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload only to matching draft server release
+        if: github.event_name == 'push'
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Item 'dist\EternalCore-Server.exe').VersionInfo.ProductVersion
+          $tag = "eternal-core-server-v$version"
+          $json = & gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not list releases.' }
+          $releases = $json | ConvertFrom-Json
+          $release = $releases | Where-Object { $_.tag_name -eq $tag } | Select-Object -First 1
+          if (-not $release -or -not $release.draft -or $release.prerelease -or $release.target_commitish -ne $env:GITHUB_REF_NAME) {
+            Write-Output "::notice title=Server manager release::No matching branch draft: $tag; skipping upload."
+            exit 0
+          }
+          $remote = & git ls-remote origin "refs/heads/$env:GITHUB_REF_NAME"
+          if ($LASTEXITCODE -ne 0 -or -not $remote -or (($remote -split '\s+')[0] -ne $env:GITHUB_SHA)) { throw 'Branch moved; refusing to upload a stale build.' }
+          $assets = Join-Path $env:RUNNER_TEMP 'server-manager-assets'
+          & gh release upload $tag (Join-Path $assets 'EternalCore-Server.exe') (Join-Path $assets "EternalCore-Server-Manager-v$version-Windows.zip") (Join-Path $assets 'SHA256SUMS-server-manager.txt') --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Could not upload the tested server manager.' }

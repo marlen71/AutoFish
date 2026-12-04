@@ -266,7 +266,8 @@ class InternetGatewayTests(unittest.TestCase):
             gateway.setup(server.configure_loader)
         self.assertEqual(gateway.read_settings(), ("8.8.8.8", ca_hash))
         archive.unlink()
-        original.write_bytes(b"MZ" + server.LOADER_PINNED_CONFIG_MAGIC.decode("ascii").encode("utf-16le"))
+        original.write_bytes(b"MZ" + server.LOADER_CONFIG_MAGIC.decode("ascii").encode("utf-16le") +
+                             server.LOADER_PINNED_CONFIG_MAGIC.decode("ascii").encode("utf-16le"))
         answers = iter(("1.1.1.1", str(original), "n"))
         with mock.patch.object(gateway, "archive_for_platform", return_value=(archive.name, digest)), \
                 mock.patch("builtins.input", side_effect=lambda prompt: next(answers)), \
