@@ -14,7 +14,17 @@ jobs:
           python-version: '3.11'
       - name: Test Blackjack strategy and window
         shell: powershell
-        run: .\rmacro\tests\Run-Blackjack.ps1
+        run: |
+          $ErrorActionPreference = 'Continue'
+          try { $out = & .\rmacro\tests\Run-Blackjack.ps1 2>&1; $code = $LASTEXITCODE }
+          catch { $out += $_ | Out-String; $code = 1 }
+          $ErrorActionPreference = 'Stop'
+          $out | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            $detail = ($out | Out-String).Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=Blackjack test::$detail"
+            throw "Blackjack verification failed: $code"
+          }
       - name: Test Blackjack subscription
         shell: powershell
         run: python -m unittest discover -s rmacro/tests -p test_blackjack_subscription.py -v
