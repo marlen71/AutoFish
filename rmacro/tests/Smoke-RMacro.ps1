@@ -110,7 +110,7 @@ try {
     $backup = Join-Path $directory 'backup.db'
     & (Join-Path $root 'rmacro\server\RUN-PYTHON.bat') --db $db backup $backup
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $backup)) { throw 'Server BAT/online backup smoke failed.' }
-    & $python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); assert c.execute('select count(*) from users').fetchone()[0] == 2" $backup
+    & $python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); assert c.execute('select count(*) from users').fetchone()[0] == 3" $backup
     if ($LASTEXITCODE -ne 0) { throw 'Server BAT produced an invalid backup.' }
     Write-Output '::notice title=RMacro integration::PASS: login, DPAPI restore/logout, UID, expiry warning, product launch, remote HWID reset, blocked-UI stop, offline grace, and server BAT backup. No GTA5 or physical keyboard tested.'
 }
