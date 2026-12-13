@@ -36,7 +36,13 @@ jobs:
         run: .\Build-RMProduct.ps1
       - name: Test existing loader and RMFish integration
         shell: powershell
-        run: .\rmacro\tests\Smoke-RMacro.ps1
+        run: |
+          try { .\rmacro\tests\Smoke-RMacro.ps1 }
+          catch {
+            $detail = ($_ | Out-String).Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Host "::error title=Loader integration test::$detail"
+            throw
+          }
       - name: Upload test build (not preconfigured for a server)
         uses: actions/upload-artifact@v4
         with:
