@@ -69,6 +69,29 @@ public static class UpdatePolicyRunner
                 "product update cannot reinstall or downgrade an existing module");
             Check(UpdatePolicy.Select(productReleases, new Version(1, 0, 0)) == null,
                 "product assets cannot be mistaken for loader updates");
+            object blackjackAsset = Asset("BlackjackProduct.dll", digest, 14000);
+            object[] mixedProducts = {
+                Release("blackjack-product-v0.2.0", false, false, blackjackAsset),
+                Release("blackjack-product-v9.0.0", false, true, blackjackAsset),
+                Release("blackjack-product-v8.0.0", true, false, blackjackAsset),
+                Release("blackjack-product-v7.0.0", false, false, blackjackAsset, blackjackAsset),
+                Release("blackjack-product-v6.0.0", false, false, productAsset),
+                Release("rmfish-product-v99.0.0", false, false, blackjackAsset),
+                Release("blackjack-product-v02.0.0", false, false, blackjackAsset)
+            };
+            UpdateRelease blackjack = UpdatePolicy.SelectProduct(mixedProducts, new Version(0, 1, 0), ProductDefinition.Blackjack);
+            Check(blackjack != null && blackjack.Version.ToString(3) == "0.2.0" &&
+                blackjack.DownloadUrl == "https://github.com/marlen71/AutoFish/releases/download/blackjack-product-v0.2.0/BlackjackProduct.dll",
+                "only the separate stable hashed BlackJack Helper module is selected");
+            Check(UpdatePolicy.SelectProduct(mixedProducts, new Version(0, 2, 0), ProductDefinition.Blackjack) == null,
+                "BlackJack Helper does not reinstall or downgrade");
+            Check(UpdatePolicy.SelectProduct(mixedProducts, new Version(0, 0, 0)) == null &&
+                UpdatePolicy.SelectProduct(productReleases, new Version(0, 0, 0), ProductDefinition.Blackjack) == null,
+                "RMFish and BlackJack releases cannot be substituted for each other");
+            bool unknownProductRejected = false;
+            try { UpdatePolicy.SelectProduct(mixedProducts, new Version(0, 0, 0), null); }
+            catch (ArgumentException) { unknownProductRejected = true; }
+            Check(unknownProductRejected, "only explicitly supported product identities are accepted");
             Check(UpdatePolicy.AllowedAssetLocation(new Uri(chosen.DownloadUrl)), "fixed GitHub asset URL is allowed");
             Check(UpdatePolicy.AllowedAssetLocation(new Uri("https://release-assets.githubusercontent.com/path?signature=x")), "GitHub release-asset redirect is allowed");
             Check(!UpdatePolicy.AllowedAssetLocation(new Uri("http://github.com/file")), "plaintext redirects are rejected");

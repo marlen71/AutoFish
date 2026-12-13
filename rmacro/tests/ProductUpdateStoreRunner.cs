@@ -18,13 +18,19 @@ public static class ProductUpdateStoreRunner
         return new UpdateRelease { Version = version, Tag = "rmfish-product-v" + version.ToString(3),
             AssetName = "RMFishProduct.dll", Sha256 = Hash(bytes), Size = bytes.Length };
     }
+    private static UpdateRelease BlackjackRelease(Version version, byte[] bytes)
+    {
+        return new UpdateRelease { Version = version, Tag = "blackjack-product-v" + version.ToString(3),
+            AssetName = "BlackjackProduct.dll", Sha256 = Hash(bytes), Size = bytes.Length };
+    }
     public static int Main(string[] args)
     {
-        string root = Path.Combine(Path.GetTempPath(), "rmfish-product-store-" + Guid.NewGuid().ToString("N"));
+        string root = Path.Combine(Path.GetTempPath(), "product-store-" + Guid.NewGuid().ToString("N"));
         try
         {
-            if (args.Length != 2) throw new ArgumentException("Both fixture DLL versions are required.");
+            if (args.Length != 4) throw new ArgumentException("Both versions of each fixture DLL are required.");
             byte[] module = File.ReadAllBytes(args[0]), newerModule = File.ReadAllBytes(args[1]);
+            byte[] blackjackModule = File.ReadAllBytes(args[2]), newerBlackjackModule = File.ReadAllBytes(args[3]);
             Version baseline = new Version("1.29.0");
             Version checkedVersion = null; int checks = 0;
             ProductSelection current = ProductUpdateStore.CheckAndInstall(root, baseline,
@@ -99,6 +105,48 @@ public static class ProductUpdateStoreRunner
             }
             catch (InvalidDataException) { refused = true; }
             Check(refused && File.ReadAllText(manifest) == saved, "arbitrary product names and paths are forbidden");
+
+            string blackjackDirectory = Path.Combine(root, "Products", "blackjack");
+            string blackjackManifest = Path.Combine(blackjackDirectory, "installed.txt");
+            UpdateRelease blackjackGood = BlackjackRelease(new Version("1.30.0"), blackjackModule);
+            ProductSelection blackjack = ProductUpdateStore.CheckAndInstall(ProductDefinition.Blackjack, root, baseline,
+                delegate(Version v) { return blackjackGood; }, delegate(UpdateRelease r) { return blackjackModule; }, null);
+            Check(blackjack.HasPendingInstallation && !File.Exists(blackjackManifest) && File.ReadAllText(manifest) == saved,
+                "BlackJack Helper stages in its own directory without changing RMFish");
+            blackjack.CommitInstallation();
+            string blackjackSaved = File.ReadAllText(blackjackManifest);
+            Check(blackjackSaved.Contains(blackjackGood.Sha256) && File.ReadAllText(manifest) == saved,
+                "BlackJack Helper commits its own independent pointer");
+            UpdateRelease blackjackNewer = BlackjackRelease(new Version("1.31.0"), newerBlackjackModule);
+            ProductSelection blackjackCandidate = ProductUpdateStore.CheckAndInstall(ProductDefinition.Blackjack, root, baseline,
+                delegate(Version v) { return blackjackNewer; }, delegate(UpdateRelease r) { return newerBlackjackModule; }, null);
+            Check(blackjackCandidate.HasPendingInstallation && File.ReadAllText(blackjackManifest) == blackjackSaved,
+                "a failed Blackjack window does not replace its working version");
+            blackjack = ProductUpdateStore.CheckAndInstall(ProductDefinition.Blackjack, root, baseline,
+                delegate(Version v) { throw new IOException("offline"); }, delegate(UpdateRelease r) { return newerBlackjackModule; }, null);
+            Check(blackjack.Version == blackjackGood.Version && blackjack.Notice != null && Hash(blackjack.AssemblyBytes) == blackjackGood.Sha256,
+                "BlackJack Helper uses its own verified installed version when offline");
+            refused = false;
+            try
+            {
+                UpdateRelease wrong = BlackjackRelease(new Version("1.31.0"), newerModule);
+                ProductUpdateStore.CheckAndInstall(ProductDefinition.Blackjack, root, baseline,
+                    delegate(Version v) { return wrong; }, delegate(UpdateRelease r) { return newerModule; }, null);
+            }
+            catch (InvalidDataException) { refused = true; }
+            Check(refused && File.ReadAllText(blackjackManifest) == blackjackSaved && File.ReadAllText(manifest) == saved,
+                "an RMFish assembly cannot masquerade as a Blackjack module");
+            refused = false;
+            try
+            {
+                UpdateRelease wrong = BlackjackRelease(new Version("1.31.0"), newerBlackjackModule);
+                wrong.Tag = "rmfish-product-v1.31.0";
+                ProductUpdateStore.CheckAndInstall(ProductDefinition.Blackjack, root, baseline,
+                    delegate(Version v) { return wrong; }, delegate(UpdateRelease r) { return newerBlackjackModule; }, null);
+            }
+            catch (InvalidDataException) { refused = true; }
+            Check(refused && File.ReadAllText(blackjackManifest) == blackjackSaved,
+                "a foreign release tag cannot update Blackjack");
             string artifact = Path.Combine(directory, "RMFish-1.30.0-" + good.Sha256 + ".dll");
             File.WriteAllBytes(artifact, new byte[] { 0x4d, 0x5a, 1, 2 });
             refused = false;

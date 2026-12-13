@@ -62,8 +62,9 @@ namespace RMacro
             }
         }
 
-        public static UpdateRelease FindNewer(Version current) { return FindNewerKind(current, false, false); }
-        public static UpdateRelease FindNewerProduct(Version current) { return FindNewerKind(current, true, false); }
+        public static UpdateRelease FindNewer(Version current) { return FindNewerKind(current, null, false); }
+        public static UpdateRelease FindNewerProduct(Version current) { return FindNewerKind(current, ProductDefinition.RMFish, false); }
+        public static UpdateRelease FindNewerBlackjack(Version current) { return FindNewerKind(current, ProductDefinition.Blackjack, false); }
 
         // A published stable 1.4.0 is newer than 1.4.0-dev.1 even though
         // their numeric AssemblyVersion is the same. Stable builds never
@@ -74,10 +75,10 @@ namespace RMacro
             Version version = current.GetName().Version;
             object[] attributes = current.GetCustomAttributes(typeof(AssemblyInformationalVersionAttribute), false);
             string information = attributes.Length == 1 ? ((AssemblyInformationalVersionAttribute)attributes[0]).InformationalVersion : null;
-            return FindNewerKind(version, false, UpdatePolicy.IsPrerelease(version, information));
+            return FindNewerKind(version, null, UpdatePolicy.IsPrerelease(version, information));
         }
 
-        private static UpdateRelease FindNewerKind(Version current, bool product, bool allowEqual)
+        private static UpdateRelease FindNewerKind(Version current, ProductDefinition product, bool allowEqual)
         {
             UpdateRelease best = null;
             // GitHub orders releases by creation time. Three bounded pages avoid
@@ -96,7 +97,8 @@ namespace RMacro
                 JavaScriptSerializer json = new JavaScriptSerializer(); json.MaxJsonLength = MetadataLimit;
                 object[] releases = json.DeserializeObject(new UTF8Encoding(false, true).GetString(bytes)) as object[];
                 if (releases == null || releases.Length > 100) throw new InvalidDataException("Некорректный список релизов.");
-                UpdateRelease candidate = product ? UpdatePolicy.SelectProduct(releases, current) : UpdatePolicy.SelectLoader(releases, current, allowEqual);
+                UpdateRelease candidate = product == null ? UpdatePolicy.SelectLoader(releases, current, allowEqual) :
+                    UpdatePolicy.SelectProduct(releases, current, product);
                 if (candidate != null && (best == null || candidate.Version.CompareTo(best.Version) > 0)) best = candidate;
                 if (releases.Length < 100) break;
             }

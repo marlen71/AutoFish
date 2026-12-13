@@ -286,7 +286,7 @@ namespace RMacro
         private Panel loginPage, dashboardPage, workspacePage, profilePage, sidebar;
         private DarkField usernameField, passwordField, keyField, oldPasswordField, newPasswordField, confirmPasswordField;
         private CatalogList gameList, macroList;
-        private string selectedGameCode, selectedProductCode, pendingActivationKey, pendingActivationId;
+        private string selectedGameCode, selectedProductCode, activeProductCode, pendingActivationKey, pendingActivationId;
         private DarkToggle remember;
         private SoftButton loginButton, launchButton, navProducts, navProfile, activateButton, changePasswordButton;
         private PowerButton productPower;
@@ -302,6 +302,7 @@ namespace RMacro
         // GUI tests can supply deterministic offline metadata; production always
         // checks the fixed public GitHub repository before every product launch.
         internal static Func<string, ProductSelection> ResolveProduct = ProductUpdater.CheckAndInstall;
+        internal static Func<string, ProductSelection> ResolveBlackjack = ProductUpdater.CheckAndInstallBlackjack;
         private ProductLease lease;
         private Mutex fishMutex;
         private bool ownsFishMutex, busy, refreshing, closing;
@@ -593,7 +594,7 @@ namespace RMacro
                 }
                 pendingUpdate = release; updateTimer.Start();
                 if (fishForm != null || drainingFish != null)
-                    connectionText.Text = "Доступно обновление лоадера. Закройте RMFish для установки.";
+                    connectionText.Text = "Доступно обновление лоадера. Закройте окно продукта для установки.";
                 await OfferPendingUpdateAsync();
             }
             catch (Exception)
@@ -854,17 +855,17 @@ namespace RMacro
             ProductInfo chosen = String.IsNullOrEmpty(selectedProductCode) ? null : profile.Find(selectedProductCode);
             long remaining = profile.Remaining(chosen);
             bool active = chosen != null && chosen.Active && remaining > 0;
-            bool supported = chosen != null && chosen.Code == "rmfish";
-            bool opened = supported && fishForm != null && !fishForm.IsDisposed && lease != null && lease.IsValid;
+            bool supported = chosen != null && IsSupportedProduct(chosen.Code);
+            bool opened = supported && chosen.Code == activeProductCode && fishForm != null && !fishForm.IsDisposed && lease != null && lease.IsValid;
             remainingValue.Text = FormatRemaining(remaining); expiresValue.Text = chosen == null ? "—" : FormatDate(chosen.ExpiresAt);
             productState.Text = chosen == null ? "" : active ? "●  Подписка активна" : "●  Подписка истекла";
             productState.ForeColor = active ? Theme.Accent : Theme.Warn;
-            statusTitle.Text = chosen == null ? "Выберите макрос" : opened ? "RMFish открыт" :
+            statusTitle.Text = chosen == null ? "Выберите макрос" : opened ? chosen.Name + " · открыт" :
                 !active ? chosen.Name + " · доступ истёк" : supported ? chosen.Name + " · готов к запуску" : chosen.Name + " · запуск пока недоступен";
             statusDescription.Text = chosen == null ? "Выберите игру и доступный макрос выше." : opened ? "Окно продукта работает под контролем Eternal Core." :
-                !active ? "Для продления обратитесь к администратору." : supported ? "Обновление макроса проверяется перед каждым запуском." : "Нужна версия лоадера с поддержкой этого макроса.";
+                !active ? "Для продления обратитесь к администратору." : supported ? (chosen.Code == "rmfish" ? "Обновление макроса проверяется перед каждым запуском." : "Карты вводятся вручную; обновление проверяется при запуске.") : "Нужна версия лоадера с поддержкой этого макроса.";
             launchButton.Enabled = !busy && active && supported; productPower.Enabled = !busy && active && supported;
-            launchButton.Text = opened ? "Показать RMFish   ↗" : "Открыть   ↗";
+            launchButton.Text = opened ? "Показать   ↗" : "Открыть   ↗";
 
             string warning = ""; int soonCount = 0;
             System.Text.StringBuilder list = new System.Text.StringBuilder();
@@ -881,7 +882,7 @@ namespace RMacro
                 list.Append(item.GameName).Append("  /  ").Append(item.Name).Append("   ·   ");
                 if (left <= 0) list.Append("истекла ").Append(FormatDate(item.ExpiresAt));
                 else list.Append("осталось ").Append(FormatRemaining(left)).Append("   ·   до ").Append(FormatDate(item.ExpiresAt));
-                if (item.Code != "rmfish") list.Append("   ·   запуск пока не поддерживается");
+                if (!IsSupportedProduct(item.Code)) list.Append("   ·   запуск пока не поддерживается");
             }
             profileList.SetContent(list.Length == 0 ? "Подписок пока нет. Обратитесь к администратору." : list.ToString());
             if (!String.IsNullOrEmpty(persistentNotice))
@@ -896,50 +897,55 @@ namespace RMacro
             }
             else
             {
-                warningText.Text = active && supported ? "◆   Подписка подтверждена. Перед рыбалкой проверьте F10 в игре." :
+                warningText.Text = active && supported ? (chosen.Code == "rmfish" ? "◆   Подписка подтверждена. Перед рыбалкой проверьте F10 в игре." : "◆   Подписка подтверждена. Помощник только показывает подсказки.") :
                     "◆   Подписки и устройства настраивает администратор.";
                 warningText.ForeColor = Theme.Muted; warningCard.Stroke = Color.FromArgb(52, 67, 100);
             }
             warningCard.Invalidate();
         }
 
+        private static bool IsSupportedProduct(string code) { return code == "rmfish" || code == "blackjack"; }
+
         private async Task LaunchAsync()
         {
             if (busy || api == null || String.IsNullOrEmpty(token) || closing || profile == null) return;
             ProductInfo selected = String.IsNullOrEmpty(selectedProductCode) ? null : profile.Find(selectedProductCode);
-            if (selected == null || selected.Code != "rmfish" || !selected.Active || profile.Remaining(selected) <= 0) return;
-            if (fishForm != null && !fishForm.IsDisposed && lease != null && lease.IsValid)
+            if (selected == null || !IsSupportedProduct(selected.Code) || !selected.Active || profile.Remaining(selected) <= 0) return;
+            string productCode = selected.Code;
+            if (activeProductCode == productCode && fishForm != null && !fishForm.IsDisposed && lease != null && lease.IsValid)
             { fishForm.WindowState = FormWindowState.Normal; fishForm.Show(); fishForm.Activate(); return; }
             CloseProduct("Повторная проверка доступа. Запрошена остановка.");
             persistentNotice = null;
             if (drainingFish != null)
             {
-                persistentNotice = "RMFish ещё останавливается. Дождитесь завершения предыдущего экземпляра.";
+                persistentNotice = "Предыдущий продукт ещё останавливается. Дождитесь завершения.";
                 UpdateProfileView(); return;
             }
-            SetBusy(true); statusTitle.Text = "Проверяем обновление RMFish…"; int expected = generation;
+            SetBusy(true); statusTitle.Text = productCode == "rmfish" ? "Проверяем обновление RMFish…" : "Проверяем обновление BlackJack Helper…"; int expected = generation;
             ApiClient current = api; string currentToken = token; bool refreshAfterFailure = false;
             ProductLease currentLease = null; ProductWindow currentProduct = null;
             try
             {
                 // The GitHub asset is public. Resolve it before requesting the
                 // lease, so download time cannot consume a stale lease interval.
-                ProductSelection selection = await Task.Run(delegate { return ResolveProduct(localDirectory); });
+                ProductSelection selection = await Task.Run(delegate {
+                    return productCode == "blackjack" ? ResolveBlackjack(localDirectory) : ResolveProduct(localDirectory);
+                });
                 if (closing || expected != generation) return;
                 if (selection == null) throw new InvalidOperationException("Обновление продукта не подготовлено.");
                 bool pendingProductUpdate = selection.HasPendingInstallation;
                 if (!String.IsNullOrEmpty(selection.Notice)) { persistentNotice = selection.Notice; connectionText.Text = selection.Notice; }
                 statusTitle.Text = "Проверяем доступ…";
-                LeaseInfo initial = await Task.Run(delegate { return current.Authorize(currentToken, device, "rmfish"); });
+                LeaseInfo initial = await Task.Run(delegate { return current.Authorize(currentToken, device, productCode); });
                 if (closing || expected != generation) return;
                 if (!AcquireFishMutex())
                 {
-                    persistentNotice = "RMFish уже открыт или ещё останавливается. Закройте предыдущий экземпляр.";
+                    persistentNotice = "Другой продукт уже открыт или ещё останавливается. Закройте предыдущий экземпляр.";
                     connectionText.Text = persistentNotice; return;
                 }
                 Directory.CreateDirectory(Path.Combine(localDirectory, "Runtime"));
                 currentLease = new ProductLease(initial,
-                    delegate { return current.Authorize(currentToken, device, "rmfish"); },
+                    delegate { return current.Authorize(currentToken, device, productCode); },
                     delegate(string reason)
                     {
                         if (currentProduct != null)
@@ -966,15 +972,17 @@ namespace RMacro
                     });
                 if (!currentLease.IsValid) throw new ApiException(403, "NO_SUBSCRIPTION", "Подписка истекает. Продлите её перед запуском.");
                 string settingsRoot = Path.GetDirectoryName(localDirectory);
-                currentProduct = ProductWindow.Create(selection, Path.Combine(localDirectory, "Runtime"), settingsRoot, delegate { return currentLease.IsValid; });
+                currentProduct = productCode == "blackjack"
+                    ? ProductWindow.CreateBlackjack(selection, Path.Combine(localDirectory, "Runtime"), settingsRoot, delegate { return currentLease.IsValid; })
+                    : ProductWindow.Create(selection, Path.Combine(localDirectory, "Runtime"), settingsRoot, delegate { return currentLease.IsValid; });
                 Form currentForm = currentProduct.Form;
-                fishForm = currentForm; fishProduct = currentProduct; lease = currentLease;
+                fishForm = currentForm; fishProduct = currentProduct; lease = currentLease; activeProductCode = productCode;
                 currentForm.FormClosed += delegate
                 {
                     currentLease.Dispose();
                     if (fishForm == currentForm)
                     {
-                        fishForm = null; fishProduct = null; lease = null;
+                        fishForm = null; fishProduct = null; lease = null; activeProductCode = null;
                         if (currentProduct.Finish()) ReleaseFishMutex();
                         else { drainingFish = currentProduct; drainTimer.Start(); }
                         UpdateProfileView();
@@ -991,7 +999,7 @@ namespace RMacro
                 // previously installed product selected on the next launch.
                 selection.CommitInstallation();
                 if (pendingProductUpdate)
-                { persistentNotice = "RMFish обновлён до версии " + selection.Version.ToString(3) + "."; connectionText.Text = persistentNotice; }
+                { persistentNotice = (productCode == "blackjack" ? "BlackJack Helper" : "RMFish") + " обновлён до версии " + selection.Version.ToString(3) + "."; connectionText.Text = persistentNotice; }
                 currentForm.Activate(); UpdateProfileView();
             }
             catch (ApiException ex)
@@ -1002,15 +1010,15 @@ namespace RMacro
                     if (ex.Status == 401) { store.Delete(); api = null; token = null; profile = null; generation++; ShowLogin("Сессия завершена. Войдите заново."); }
                     else { persistentNotice = ex.Message; connectionText.Text = ex.Message; refreshAfterFailure = true; }
                 }
-                if (fishForm != null) CloseProduct("Не удалось открыть RMFish. Запрошена остановка.");
+                if (fishForm != null) CloseProduct("Не удалось открыть продукт. Запрошена остановка.");
                 else if (drainingFish == null) ReleaseFishMutex();
             }
             catch (Exception ex)
             {
                 if (currentLease != null && lease != currentLease) currentLease.Dispose();
-                if (fishForm != null) CloseProduct("Не удалось открыть RMFish. Запрошена остановка.");
+                if (fishForm != null) CloseProduct("Не удалось открыть продукт. Запрошена остановка.");
                 else if (drainingFish == null) ReleaseFishMutex();
-                if (!closing && expected == generation) { persistentNotice = "Не удалось открыть RMFish: " + ex.Message; connectionText.Text = persistentNotice; }
+                if (!closing && expected == generation) { persistentNotice = "Не удалось открыть продукт: " + ex.Message; connectionText.Text = persistentNotice; }
             }
             finally { if (!closing) { SetBusy(false); UpdateProfileView(); } }
             if (refreshAfterFailure && !closing && expected == generation) await RefreshProfileAsync();
@@ -1047,7 +1055,7 @@ namespace RMacro
             // was disposed without raising FormClosed, explicitly drain it.
             if (fishForm == current && product != null && current != null && current.IsDisposed)
             {
-                fishForm = null; fishProduct = null; lease = null;
+                fishForm = null; fishProduct = null; lease = null; activeProductCode = null;
                 if (!product.Finish()) { drainingFish = product; drainTimer.Start(); }
             }
             if (fishForm == null && drainingFish == null) ReleaseFishMutex();

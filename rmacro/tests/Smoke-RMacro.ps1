@@ -10,9 +10,12 @@ $oldPort = $env:RMACRO_TEST_PORT
 $oldConfigured = $env:RMACRO_CONFIGURED_EXE
 $oldLocal = $env:LOCALAPPDATA
 $oldProductDll = $env:RMACRO_PRODUCT_DLL
+$oldBlackjackDll = $env:RMACRO_BLACKJACK_DLL
 try {
     $env:RMACRO_PRODUCT_DLL = Join-Path $root 'dist\RMFishProduct.dll'
+    $env:RMACRO_BLACKJACK_DLL = Join-Path $root 'dist\BlackjackProduct.dll'
     if (-not (Test-Path -LiteralPath $env:RMACRO_PRODUCT_DLL)) { throw 'Build the separate RMFish product DLL before the GUI test.' }
+    if (-not (Test-Path -LiteralPath $env:RMACRO_BLACKJACK_DLL)) { throw 'Build the BlackJack Helper product DLL before the GUI test.' }
     New-Item -ItemType Directory -Path $directory | Out-Null
     $db = Join-Path $directory 'fixture.db'
     $ready = Join-Path $directory 'port.txt'
@@ -49,7 +52,7 @@ try {
         'src\Vision.cs', 'src\Relocation.cs', 'src\StateMachine.cs', 'src\Engine.cs', 'src\Safety.cs',
         'src\WindowsGame.cs', 'src\UiComponents.cs', 'src\ChromeControls.cs', 'src\RelocationUi.cs', 'src\MainForm.cs',
         'rmacro\client\UpdatePolicy.cs', 'rmacro\client\Updater.cs', 'rmacro\client\ProductUpdateStore.cs',
-        'rmacro\client\ProductWindow.cs', 'rmacro\client\ClientCore.cs', 'rmacro\client\ClientUi.cs', 'rmacro\tests\RMacroTestRunner.cs'
+        'rmacro\client\ProductWindow.cs', 'rmacro\client\BlackjackStrategy.cs', 'rmacro\client\BlackjackForm.cs', 'rmacro\client\ClientCore.cs', 'rmacro\client\ClientUi.cs', 'rmacro\tests\RMacroTestRunner.cs'
     ) | ForEach-Object { Join-Path $root $_ }
     $references = @(
         [System.Diagnostics.Process].Assembly.Location, [System.Linq.Enumerable].Assembly.Location,
@@ -73,7 +76,7 @@ try {
     $guiProcess = Start-Process -FilePath $testExe -RedirectStandardOutput $guiOut -RedirectStandardError $guiErr -PassThru
     # Keep a handle so Windows PowerShell can reliably report ExitCode.
     $null = $guiProcess.Handle
-    if (-not $guiProcess.WaitForExit(60000)) {
+    if (-not $guiProcess.WaitForExit(90000)) {
         Stop-Process -Id $guiProcess.Id -Force -ErrorAction SilentlyContinue
         $detail = ((Get-Content $guiOut -Raw -ErrorAction SilentlyContinue) + "`n" + (Get-Content $guiErr -Raw -ErrorAction SilentlyContinue) + "`nServer:" + (Get-Content $stderr -Raw -ErrorAction SilentlyContinue))
         throw "GUI test timed out. $detail"
@@ -110,9 +113,9 @@ try {
     $backup = Join-Path $directory 'backup.db'
     & (Join-Path $root 'rmacro\server\RUN-PYTHON.bat') --db $db backup $backup
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $backup)) { throw 'Server BAT/online backup smoke failed.' }
-    & $python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); assert c.execute('select count(*) from users').fetchone()[0] == 2" $backup
+    & $python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); assert c.execute('select count(*) from users').fetchone()[0] == 3" $backup
     if ($LASTEXITCODE -ne 0) { throw 'Server BAT produced an invalid backup.' }
-    Write-Output '::notice title=RMacro integration::PASS: login, DPAPI restore/logout, UID, expiry warning, product launch, remote HWID reset, blocked-UI stop, offline grace, and server BAT backup. No GTA5 or physical keyboard tested.'
+    Write-Output '::notice title=RMacro integration::PASS: login, DPAPI, RMFish and BlackJack Helper subscriptions, independent modules and switching, revoked access, blocked-UI stop, offline grace, and server BAT backup. No GTA5 or physical keyboard tested.'
 }
 catch {
     $detail = ($_ | Format-List * -Force | Out-String).Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
@@ -124,6 +127,7 @@ finally {
     $env:RMACRO_TEST_PORT = $oldPort
     $env:RMACRO_CONFIGURED_EXE = $oldConfigured
     $env:RMACRO_PRODUCT_DLL = $oldProductDll
+    $env:RMACRO_BLACKJACK_DLL = $oldBlackjackDll
     $env:LOCALAPPDATA = $oldLocal
     if ($guiProcess) { $guiProcess.Refresh(); if (-not $guiProcess.HasExited) { Stop-Process -Id $guiProcess.Id -Force } }
     if ($configuredProcess) { $configuredProcess.Refresh(); if (-not $configuredProcess.HasExited) { Stop-Process -Id $configuredProcess.Id -Force } }

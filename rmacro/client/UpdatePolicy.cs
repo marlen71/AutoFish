@@ -48,13 +48,32 @@ namespace RMacro
         }
     }
 
+    // Only these fixed identities can participate in independent updates. No
+    // name, path or release prefix is accepted from the server/catalog.
+    internal sealed class ProductDefinition
+    {
+        public readonly string Code, DisplayName, TagPrefix, AssetName, AssemblyName, EntryType, ArtifactPrefix;
+        private ProductDefinition(string code, string displayName, string tagPrefix, string assetName,
+            string assemblyName, string entryType, string artifactPrefix)
+        {
+            Code = code; DisplayName = displayName; TagPrefix = tagPrefix; AssetName = assetName;
+            AssemblyName = assemblyName; EntryType = entryType; ArtifactPrefix = artifactPrefix;
+        }
+        public static readonly ProductDefinition RMFish = new ProductDefinition("rmfish", "RMFish",
+            "rmfish-product-v", "RMFishProduct.dll", "RMFishProduct", "RMFish.ProductEntry", "RMFish");
+        public static readonly ProductDefinition Blackjack = new ProductDefinition("blackjack", "BlackJack Helper",
+            "blackjack-product-v", "BlackjackProduct.dll", "BlackjackProduct", "BlackjackHelper.ProductEntry", "Blackjack");
+
+        public static bool IsKnown(ProductDefinition product)
+        { return Object.ReferenceEquals(product, RMFish) || Object.ReferenceEquals(product, Blackjack); }
+    }
+
     // The update authority is deliberately fixed to the owner's GitHub repo.
     // Ignore other products, preview/draft releases and unverified assets.
     internal static class UpdatePolicy
     {
         public const int MaxExecutableBytes = 50 * 1024 * 1024;
-        private static readonly Regex TagPattern = new Regex(@"^eternal-core-v(\d{1,5})\.(\d{1,5})\.(\d{1,5})$", RegexOptions.CultureInvariant);
-        private static readonly Regex ProductTagPattern = new Regex(@"^rmfish-product-v(\d{1,5})\.(\d{1,5})\.(\d{1,5})$", RegexOptions.CultureInvariant);
+        private static readonly Regex VersionPattern = new Regex(@"^([0-9]{1,5})\.([0-9]{1,5})\.([0-9]{1,5})$", RegexOptions.CultureInvariant);
         private static readonly Regex DigestPattern = new Regex(@"^sha256:([0-9a-fA-F]{64})$", RegexOptions.CultureInvariant);
 
         private static string StringValue(Dictionary<string, object> item, string key)
@@ -65,9 +84,10 @@ namespace RMacro
         {
             object value; return item.TryGetValue(key, out value) && value is bool && !(bool)value;
         }
-        private static Version ParseTag(string tag, bool product)
+        private static Version ParseTag(string tag, string prefix)
         {
-            Match match = (product ? ProductTagPattern : TagPattern).Match(tag ?? "");
+            if (tag == null || !tag.StartsWith(prefix, StringComparison.Ordinal)) return null;
+            Match match = VersionPattern.Match(tag.Substring(prefix.Length));
             if (!match.Success) return null;
             int major, minor, build;
             if (!Int32.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out major) ||
@@ -75,7 +95,7 @@ namespace RMacro
                 !Int32.TryParse(match.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out build) ||
                 major > 65535 || minor > 65535 || build > 65535) return null;
             Version version = new Version(major, minor, build);
-            return tag == (product ? "rmfish-product-v" : "eternal-core-v") + version.ToString(3) ? version : null;
+            return tag == prefix + version.ToString(3) ? version : null;
         }
         public static bool IsPrerelease(Version current, string informationalVersion)
         {
@@ -85,13 +105,18 @@ namespace RMacro
         }
         public static UpdateRelease Select(object[] releases, Version current) { return SelectLoader(releases, current, false); }
         public static UpdateRelease SelectLoader(object[] releases, Version current, bool currentIsPrerelease)
-        { return SelectKind(releases, current, false, currentIsPrerelease); }
-        public static UpdateRelease SelectProduct(object[] releases, Version current) { return SelectKind(releases, current, true, false); }
+        { return SelectKind(releases, current, "eternal-core-v", "EternalCore.exe", currentIsPrerelease); }
+        public static UpdateRelease SelectProduct(object[] releases, Version current)
+        { return SelectProduct(releases, current, ProductDefinition.RMFish); }
+        public static UpdateRelease SelectProduct(object[] releases, Version current, ProductDefinition product)
+        {
+            if (!ProductDefinition.IsKnown(product)) throw new ArgumentException("Неизвестный продукт.");
+            return SelectKind(releases, current, product.TagPrefix, product.AssetName, false);
+        }
 
-        private static UpdateRelease SelectKind(object[] releases, Version current, bool product, bool allowEqual)
+        private static UpdateRelease SelectKind(object[] releases, Version current, string prefix, string expectedName, bool allowEqual)
         {
             if (releases == null || releases.Length > 100 || current == null) return null;
-            string expectedName = product ? "RMFishProduct.dll" : "EternalCore.exe";
             Version installed = new Version(current.Major, current.Minor, Math.Max(0, current.Build));
             UpdateRelease best = null;
             foreach (object raw in releases)
@@ -99,7 +124,7 @@ namespace RMacro
                 Dictionary<string, object> release = raw as Dictionary<string, object>;
                 if (release == null || !IsFalse(release, "draft") || !IsFalse(release, "prerelease")) continue;
                 string tag = StringValue(release, "tag_name");
-                Version version = ParseTag(tag, product);
+                Version version = ParseTag(tag, prefix);
                 if (version == null) continue;
                 int comparison = version.CompareTo(installed);
                 if (comparison < 0 || (comparison == 0 && !allowEqual) ||

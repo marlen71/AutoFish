@@ -43,6 +43,10 @@ jobs:
             throw "Server integration tests failed: $testExit"
           }
 
+      - name: Test BlackJack Helper strategy and window
+        shell: powershell
+        run: .\rmacro\tests\Run-Blackjack.ps1
+
       - name: Test trusted loader update selection
         shell: powershell
         run: .\rmacro\tests\Run-UpdatePolicy.ps1
@@ -54,6 +58,10 @@ jobs:
       - name: Build the separate RMFish product module
         shell: powershell
         run: .\Build-RMProduct.ps1
+
+      - name: Build the separate BlackJack Helper product module
+        shell: powershell
+        run: .\Build-BlackjackProduct.ps1
 
       - name: Build the single-file Eternal Core loader
         shell: powershell
@@ -163,8 +171,11 @@ jobs:
           Compress-Archive -Path (Join-Path $internetPatch '*') -DestinationPath (Join-Path $assets $internetName) -CompressionLevel Optimal
           Copy-Item 'dist\EternalCore.exe' (Join-Path $assets 'EternalCore.exe')
           Copy-Item 'dist\RMFishProduct.dll' (Join-Path $assets 'RMFishProduct.dll')
+          Copy-Item 'dist\BlackjackProduct.dll' (Join-Path $assets 'BlackjackProduct.dll')
           $productVersion = (Get-Item 'dist\RMFishProduct.dll').VersionInfo.ProductVersion
           if ($productVersion -notmatch '^\d+\.\d+\.\d+$') { throw "Unexpected product module version: $productVersion" }
+          $blackjackVersion = (Get-Item 'dist\BlackjackProduct.dll').VersionInfo.ProductVersion
+          if ($blackjackVersion -notmatch '^\d+\.\d+\.\d+$') { throw "Unexpected Blackjack module version: $blackjackVersion" }
           $clientVerify = Join-Path $env:RUNNER_TEMP 'rmacro-client-verify'
           $serverVerify = Join-Path $env:RUNNER_TEMP 'rmacro-server-verify'
           $adminVerify = Join-Path $env:RUNNER_TEMP 'rmacro-admin-patch-verify'
@@ -200,10 +211,12 @@ jobs:
           $adminHash = (Get-FileHash (Join-Path $assets $adminName) -Algorithm SHA256).Hash.ToLowerInvariant()
           $internetHash = (Get-FileHash (Join-Path $assets $internetName) -Algorithm SHA256).Hash.ToLowerInvariant()
           $productHash = (Get-FileHash (Join-Path $assets 'RMFishProduct.dll') -Algorithm SHA256).Hash.ToLowerInvariant()
+          $blackjackHash = (Get-FileHash (Join-Path $assets 'BlackjackProduct.dll') -Algorithm SHA256).Hash.ToLowerInvariant()
           $checksums = "$exeHash  EternalCore.exe`r`n$clientHash  $clientName`r`n$serverHash  $serverName`r`n$adminHash  $adminName`r`n$internetHash  $internetName`r`n"
           [IO.File]::WriteAllText((Join-Path $assets 'SHA256SUMS-eternal-core.txt'), $checksums, [Text.Encoding]::ASCII)
           [IO.File]::WriteAllText((Join-Path $assets 'SHA256SUMS-product.txt'), "$productHash  RMFishProduct.dll`r`n", [Text.Encoding]::ASCII)
-          Write-Output "::notice title=Verified Eternal Core packages::Version $version; EXE $exeHash; client ZIP $clientHash; server ZIP $serverHash; admin patch $adminHash; internet patch $internetHash; product $productVersion $productHash. No database."
+          [IO.File]::WriteAllText((Join-Path $assets 'SHA256SUMS-blackjack.txt'), "$blackjackHash  BlackjackProduct.dll`r`n", [Text.Encoding]::ASCII)
+          Write-Output "::notice title=Verified Eternal Core packages::Version $version; EXE $exeHash; client ZIP $clientHash; server ZIP $serverHash; RMFish $productVersion $productHash; BlackJack Helper $blackjackVersion $blackjackHash. No database."
           Write-Host $checksums
 
       - name: Package the standalone server ACL hotfix
@@ -282,6 +295,30 @@ jobs:
           & gh release upload $tag (Join-Path $assets 'RMFishProduct.dll') (Join-Path $assets 'SHA256SUMS-product.txt') --repo $env:GITHUB_REPOSITORY --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Could not upload product assets.' }
           Write-Output "::notice title=Product release upload::Uploaded $tag from $env:GITHUB_REF_NAME."
+
+      - name: Upload the independent BlackJack Helper module only to its matching draft
+        if: github.event_name == 'push'
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Item 'dist\BlackjackProduct.dll').VersionInfo.ProductVersion
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Unexpected product module version: $version" }
+          $tag = "blackjack-product-v$version"
+          $json = & gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not list product releases.' }
+          $release = ($json | ConvertFrom-Json) | Where-Object { $_.tag_name -eq $tag } | Select-Object -First 1
+          if (-not $release -or -not $release.draft -or $release.prerelease -or $release.target_commitish -ne $env:GITHUB_REF_NAME) {
+            Write-Output "::notice title=BlackJack product release::No matching branch draft for $tag; skipping."
+            exit 0
+          }
+          $remote = & git ls-remote origin "refs/heads/$env:GITHUB_REF_NAME"
+          if ($LASTEXITCODE -ne 0 -or -not $remote -or (($remote -split '\s+')[0] -ne $env:GITHUB_SHA)) { throw 'Branch moved; refusing stale product build.' }
+          $assets = Join-Path $env:RUNNER_TEMP 'rmacro-release-assets'
+          & gh release upload $tag (Join-Path $assets 'BlackjackProduct.dll') (Join-Path $assets 'SHA256SUMS-blackjack.txt') --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Could not upload BlackJack Helper assets.' }
+          Write-Output "::notice title=BlackJack product release::Uploaded $tag from $env:GITHUB_REF_NAME."
 
       - name: Upload the server ACL hotfix only to its matching draft
         if: github.event_name == 'push'
