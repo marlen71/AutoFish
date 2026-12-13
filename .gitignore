@@ -1,3 +1,16 @@
 .venv/
 __pycache__/
 *.py[cod]
+
+# Eternal Core local state and generated builds
+STOP.txt
+.cache/
+dist/
+/release-artifacts/
+/rmacro/server/data/
+/rmacro/server/*.db*
+/rmacro/server/*.pem
+/rmacro/server/*.key
+/rmacro/server/*.pfx
+/rmacro/server/*.p12
+/rmacro/server/configured-client/
