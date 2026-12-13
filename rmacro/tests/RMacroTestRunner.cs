@@ -528,6 +528,48 @@ internal static class RMacroTestRunner
             });
         }
     }
+    private static void CheckBlackjackGui(ApiClient api, string root, ApplicationContext context)
+    {
+        Trace("Blackjack through loader with separate server entitlement");
+        string admin = AdminToken(api);
+        api.Request("/api/admin/products", ApiClient.Body("code", "blackjack", "name", "Blackjack assistant", "game_code", "gta5"), admin, null);
+        Dictionary<string, object> user = api.Request("/api/admin/users", ApiClient.Body("username", "blackjack_fixture", "password", "blackjack-fixture-password"), admin, null);
+        long uid = JsonValues.Integer(user, "uid");
+        api.Request("/api/admin/users/" + uid + "/grant", ApiClient.Body("product", "blackjack", "seconds", 3600), admin, null);
+        int checksBefore = productChecks;
+        using (UiHost host = new UiHost(context, Path.Combine(root, "blackjack-profile"), api.BaseUrl))
+        {
+            host.Run(delegate(LoaderForm form)
+            {
+                Find<TextBox>(form, "usernameEditor").Text = "blackjack_fixture";
+                Find<TextBox>(form, "passwordEditor").Text = "blackjack-fixture-password";
+                Find<SoftButton>(form, "loginButton").PerformClick();
+            });
+            WaitUntil(delegate { return host.Value(delegate(LoaderForm f) { return Find<Control>(f, "dashboardPage").Visible && !Field<bool>(f, "busy"); }); }, 12000, "Blackjack login");
+            host.Run(delegate(LoaderForm form)
+            {
+                CatalogList macros = Find<CatalogList>(form, "macroList");
+                Check(macros.Count == 1 && macros.SelectedCode == "blackjack", "Blackjack appears without RMFish access");
+                Check(Find<SoftButton>(form, "launchButton").Enabled, "Blackjack launch enabled");
+                Find<SoftButton>(form, "launchButton").PerformClick();
+            });
+            WaitUntil(delegate { return host.Value(delegate(LoaderForm f) { Form window = Field<Form>(f, "fishForm"); return window is BlackjackForm && window.Visible; }); }, 12000, "Blackjack opens through loader");
+            Check(productChecks == checksBefore, "Blackjack must not download an RMFish update");
+            ProductLease lease = host.Value(delegate(LoaderForm f) { return Field<ProductLease>(f, "lease"); });
+            Check(lease.IsValid, "Blackjack server lease valid");
+            host.Run(delegate(LoaderForm form)
+            {
+                Form window = Field<Form>(form, "fishForm");
+                ((ComboBox)window.Controls.Find("blackjackDealer", false)[0]).SelectedItem = "Q";
+                ((TextBox)window.Controls.Find("blackjackCards", false)[0]).Text = "8 10";
+                Check(((Label)window.Controls.Find("blackjackAdvice", false)[0]).Text == "ХВАТИТ", "integrated Blackjack advice");
+            });
+            api.Request("/api/admin/users/" + uid + "/revoke", ApiClient.Body("product", "blackjack"), admin, null);
+            typeof(ProductLease).GetMethod("Renew", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(lease, null);
+            WaitUntil(delegate { return host.Value(delegate(LoaderForm f) { return Field<Form>(f, "fishForm") == null; }); }, 12000, "revoked Blackjack window closes");
+            Check(!lease.IsValid, "revoked Blackjack lease invalid");
+        }
+    }
     [STAThread]
     public static int Main()
     {
@@ -556,7 +598,7 @@ internal static class RMacroTestRunner
                     {
                         Thread tester = new Thread(delegate()
                         {
-                            try { CheckGui(api, root, context); }
+                            try { CheckGui(api, root, context); CheckBlackjackGui(api, root, context); }
                             catch (Exception ex) { uiError = ex; }
                             finally { finished.Set(); dispatcher.BeginInvoke((MethodInvoker)delegate { context.ExitThread(); }); }
                         });
