@@ -6,7 +6,7 @@ $csc = Join-Path ([System.Runtime.InteropServices.RuntimeEnvironment]::GetRuntim
 $exe = Join-Path ([IO.Path]::GetTempPath()) ('blackjack-test-' + [Guid]::NewGuid().ToString('N') + '.exe')
 try {
     $sources = @('rmacro\client\BlackjackStrategy.cs', 'rmacro\client\BlackjackForm.cs', 'rmacro\tests\BlackjackRunner.cs') | ForEach-Object { Join-Path $root $_ }
-    $argsForCsc = @('/nologo', '/noconfig', '/target:exe', '/utf8output', '/warnaserror+', "/out:$exe", "/reference:$([System.Windows.Forms.Form].Assembly.Location)", "/reference:$([System.Drawing.Color].Assembly.Location)", "/reference:$([System.Linq.Enumerable].Assembly.Location)") + $sources
+    $argsForCsc = @('/nologo', '/noconfig', '/target:exe', '/utf8output', '/warnaserror+', "/out:$exe", "/reference:$([System.Diagnostics.Process].Assembly.Location)", "/reference:$([System.Windows.Forms.Form].Assembly.Location)", "/reference:$([System.Drawing.Color].Assembly.Location)", "/reference:$([System.Linq.Enumerable].Assembly.Location)") + $sources
     $ErrorActionPreference = 'Continue'
     $compilerOutput = & $csc @argsForCsc 2>&1
     $compilerExit = $LASTEXITCODE
