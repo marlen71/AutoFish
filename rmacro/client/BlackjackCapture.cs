@@ -12,12 +12,19 @@ namespace RMacro
         bool Ready(Rectangle helper, out string reason);
         bool TryCapture(Rectangle helper, out Bitmap frame, out string reason);
     }
-    internal sealed class WindowsBlackjackCaptureSource : IBlackjackCaptureSource
+    // Optional geometry for a non-activating highlight; tests may supply a fake.
+    internal interface IBlackjackCaptureLocation
+    {
+        bool TryGameBounds(Rectangle helper, out Rectangle bounds);
+    }
+    internal sealed class WindowsBlackjackCaptureSource : IBlackjackCaptureSource, IBlackjackCaptureLocation
     {
         public bool Ready(Rectangle helper, out string reason)
         { IntPtr window; Rectangle bounds; return BlackjackCapture.GameReady(helper, out window, out bounds, out reason); }
         public bool TryCapture(Rectangle helper, out Bitmap frame, out string reason)
         { return BlackjackCapture.TryCapture(helper, out frame, out reason); }
+        public bool TryGameBounds(Rectangle helper, out Rectangle bounds)
+        { IntPtr window; string reason; return BlackjackCapture.GameReady(helper, out window, out bounds, out reason); }
     }
 
     // Read-only visible desktop capture. No hooks, input, game memory or upload.
@@ -52,11 +59,23 @@ namespace RMacro
             int bottom = bounds.Top + (int)Math.Ceiling((y + height) * bounds.Height / 882.0);
             return Rectangle.FromLTRB(left, top, right, bottom);
         }
-        private static bool OverlapsImportantArea(Rectangle bounds, Rectangle helper)
+        private static Rectangle OcrArea(Rectangle bounds, int x, int y, int width, int height)
         {
+            int left = bounds.Left + (int)Math.Floor(x * bounds.Width / 1920.0);
+            int top = bounds.Top + (int)Math.Floor(y * bounds.Height / 1080.0);
+            int right = bounds.Left + (int)Math.Ceiling((x + width) * bounds.Width / 1920.0);
+            int bottom = bounds.Top + (int)Math.Ceiling((y + height) * bounds.Height / 1080.0);
+            return Rectangle.FromLTRB(left, top, right, bottom);
+        }
+        internal static bool OverlapsImportantArea(Rectangle bounds, Rectangle helper)
+        {
+            // Both the previous rank-reader areas and the complete OCR crops
+            // must remain visible. The fallback card extends to y=182.
             return helper.IntersectsWith(Area(bounds, 700, 125, 170, 75)) ||
                 helper.IntersectsWith(Area(bounds, 630, 690, 310, 70)) ||
-                helper.IntersectsWith(Area(bounds, 625, 765, 325, 95));
+                helper.IntersectsWith(Area(bounds, 625, 765, 325, 95)) ||
+                helper.IntersectsWith(OcrArea(bounds, 700, 20, 540, 162)) ||
+                helper.IntersectsWith(OcrArea(bounds, 520, 760, 900, 320));
         }
         internal static bool GameReady(Rectangle helper, out IntPtr window, out Rectangle bounds, out string reason)
         {
@@ -75,7 +94,7 @@ namespace RMacro
                     return false;
                 }
                 if (OverlapsImportantArea(bounds, helper))
-                { reason = "Окно помощника закрывает карты или кнопки. Переместите его в сторону."; return false; }
+                { reason = "Окно помощника закрывает область OCR, карты или кнопки. Переместите его в сторону."; return false; }
                 reason = "GTA5 в фокусе"; return true;
             }
             catch (ArgumentException) { return false; }

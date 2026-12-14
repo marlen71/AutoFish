@@ -1,0 +1,300 @@
+﻿using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Threading;
+using System.Windows.Forms;
+using RMacro;
+
+internal static class BlackjackOcrRunner
+{
+    private static int count;
+    private static void Check(bool value, string message)
+    { count++; if (!value) throw new Exception("Assertion failed: " + message); }
+    private static BlackjackOcrObservation Good(int total, bool? soft, string dealer, bool? canDouble, bool? canSplit)
+    {
+        return new BlackjackOcrObservation { Dealer = dealer, Hand = new BlackjackOcrHand { Total = total, Soft = soft },
+            Hit = true, Stand = true, Double = canDouble, Split = canSplit, Note = "fixture" };
+    }
+    private static bool Advice(BlackjackOcrObservation item, out BlackjackStrategy.Move move)
+    {
+        BlackjackOcrAdvisor gate = new BlackjackOcrAdvisor();
+        Check(!gate.TryRecommend(item, true, out move), "first OCR observation cannot give advice");
+        return gate.TryRecommend(item, true, out move);
+    }
+    private static void ParserTests()
+    {
+        string dealer;
+        Check(BlackjackOcrParser.Dealer("Рука дилера: 10", out dealer) == BlackjackOcrParser.ParseState.Found && dealer == "10", "dealer ten");
+        Check(BlackjackOcrParser.Dealer("Рука дилера: 11", out dealer) == BlackjackOcrParser.ParseState.Found && dealer == "A", "dealer ace total");
+        Check(BlackjackOcrParser.Dealer("Дилер: А", out dealer) == BlackjackOcrParser.ParseState.Found && dealer == "A", "Cyrillic ace");
+        Check(BlackjackOcrParser.Dealer("Дилер: Q", out dealer) == BlackjackOcrParser.ParseState.Found && dealer == "10", "face card");
+        Check(BlackjackOcrParser.Dealer("Дилер: 10\nДилер: 8", out dealer) == BlackjackOcrParser.ParseState.Ambiguous && dealer == null, "conflicting dealer values");
+        Check(BlackjackOcrParser.Dealer("Рука дилера: 18", out dealer) == BlackjackOcrParser.ParseState.Ambiguous && dealer == null, "out-of-range dealer value does not fall back");
+        Check(BlackjackOcrParser.Dealer("Дилер: 10/20", out dealer) == BlackjackOcrParser.ParseState.Ambiguous && dealer == null, "multi-value dealer is not an upcard");
+        Check(BlackjackOcrParser.Dealer("no label", out dealer) == BlackjackOcrParser.ParseState.Missing, "missing dealer is distinct from conflicting dealer");
+        bool multiple;
+        BlackjackOcrHand hand = BlackjackOcrParser.Hand("Ваша рука: 9 / 19\nСтавка: 500", out multiple);
+        Check(hand != null && !multiple && hand.Total == 19 && hand.Soft == true, "dual score identifies soft hand");
+        hand = BlackjackOcrParser.Hand("Ваша рука: 19 Ставка: 500", out multiple);
+        Check(hand != null && hand.Total == 19 && !hand.Soft.HasValue, "a single score does not prove hard or soft");
+        hand = BlackjackOcrParser.Hand("Рука: 18 (жёсткая)", out multiple);
+        Check(hand != null && hand.Total == 18 && hand.Soft == false, "explicit hard hand");
+        hand = BlackjackOcrParser.Hand("Рука: 10", out multiple);
+        Check(hand != null && hand.Soft == false, "total below twelve cannot be soft");
+        Check(BlackjackOcrParser.Hand("Рука: 11/13", out multiple) == null, "inconsistent soft scores rejected");
+        Check(BlackjackOcrParser.Hand("Рука: 8/", out multiple) == null, "incomplete score rejected");
+        Check(BlackjackOcrParser.Hand("Рука: 18 19", out multiple) == null, "multiple numbers on hand line rejected");
+        Check(BlackjackOcrParser.Hand("левая рука: 18", out multiple) == null && multiple, "one visible split hand is not trusted");
+        Check(BlackjackOcrParser.Hand("левая рука: 18\nправая рука: 18", out multiple) == null && multiple, "multiple hands rejected even when equal");
+        Check(BlackjackOcrParser.HasResult("Выигрыш") && !BlackjackOcrParser.HasResult("Blackjack Helper"), "result detection does not confuse a title with a result");
+        BlackjackOcrDocument card = new BlackjackOcrDocument();
+        card.Words.Add(new BlackjackOcrWord { Text = "Q", Bounds = new Rectangle(910, 70, 20, 25) });
+        Check(BlackjackOcrParser.DealerCard(card) == "10", "single fallback card");
+        card.Words.Add(new BlackjackOcrWord { Text = "8", Bounds = new Rectangle(940, 70, 20, 25) });
+        Check(BlackjackOcrParser.DealerCard(card) == null, "conflicting fallback cards not guessed");
+    }
+    private static void AdvisorTests()
+    {
+        BlackjackStrategy.Move move;
+        BlackjackOcrObservation item = Good(18, true, "6", false, false);
+        Check(Advice(item, out move) && move == BlackjackStrategy.Move.Stand, "soft 18 vs 6 without double stands");
+        item.Double = true;
+        Check(Advice(item, out move) && move == BlackjackStrategy.Move.Double, "soft 18 vs 6 with double doubles");
+        item = Good(18, true, "10", false, false);
+        Check(Advice(item, out move) && move == BlackjackStrategy.Move.Hit, "soft 18 vs 10 hits");
+        item = Good(18, null, "10", false, false);
+        BlackjackOcrAdvisor uncertain = new BlackjackOcrAdvisor();
+        Check(!uncertain.TryRecommend(item, true, out move) && !uncertain.TryRecommend(item, true, out move) && uncertain.AmbiguousSoft,
+            "unknown hard or soft with conflicting actions is never guessed");
+        item = Good(19, null, "10", false, false);
+        Check(Advice(item, out move) && move == BlackjackStrategy.Move.Stand, "unknown softness is allowed only when both actions agree");
+        item = Good(12, null, "4", false, false);
+        Check(!Advice(item, out move), "unknown soft 12 vs hard 12 is ambiguous");
+        item = Good(11, false, "A", true, false);
+        Check(Advice(item, out move) && move == BlackjackStrategy.Move.Hit, "existing S17 strategy is used for 11 vs ace");
+        item = Good(21, true, "10", false, false);
+        Check(!Advice(item, out move) && move == BlackjackStrategy.Move.None, "21 is not silently treated as a non-natural stand");
+        item = Good(19, false, "10", false, true);
+        Check(!Advice(item, out move), "available split blocks advice");
+        item.Split = null;
+        Check(!Advice(item, out move), "unknown split blocks advice");
+        item.Split = false; item.Double = null;
+        Check(!Advice(item, out move), "unknown double blocks advice");
+        item.Double = false; item.MultipleHands = true;
+        Check(!Advice(item, out move), "multiple hands block advice");
+        item.MultipleHands = false; item.Stand = null;
+        Check(!Advice(item, out move), "unknown stand blocks advice");
+        item.Stand = true;
+        BlackjackOcrAdvisor gate = new BlackjackOcrAdvisor();
+        Check(!gate.TryRecommend(item, false, out move) && !gate.TryRecommend(item, true, out move) && gate.TryRecommend(item, true, out move),
+            "no-split confirmation and two new matching frames required");
+        item.Hand.Total = 18;
+        Check(!gate.TryRecommend(item, true, out move), "changed score invalidates stability");
+        item.Hand.Total = 19;
+        Check(!gate.TryRecommend(item, true, out move), "old score cannot reuse an earlier frame");
+        Check(!gate.TryRecommend(null, true, out move) && !gate.TryRecommend(item, true, out move), "missing frame clears stability");
+        BlackjackOcrConfirmation confirm = new BlackjackOcrConfirmation();
+        Check(confirm.Accept(item) && confirm.Accept(item), "confirmation binds to a complete observation");
+        item.Double = true;
+        Check(!confirm.Accept(item), "button change invalidates confirmation");
+        confirm.Reset(); Check(confirm.Accept(item), "explicit re-confirmation binds to new observation");
+        item.Split = null;
+        Check(!confirm.Accept(item), "uncertainty clears confirmation");
+    }
+    private static void Paint(Graphics g, Rectangle area, Color color)
+    { using (Brush brush = new SolidBrush(color)) g.FillRectangle(brush, area); }
+    private static Rectangle WordBox(string name)
+    {
+        if (name == "hit") return new Rectangle(865, 960, 65, 18);
+        if (name == "stand") return new Rectangle(1045, 960, 68, 18);
+        if (name == "double") return new Rectangle(865, 1008, 70, 18);
+        return new Rectangle(1045, 1008, 70, 18);
+    }
+    private static Bitmap Frame(bool splitOn)
+    {
+        Bitmap bitmap = new Bitmap(1920, 1080, PixelFormat.Format32bppArgb);
+        using (Graphics g = Graphics.FromImage(bitmap))
+        {
+            g.Clear(Color.Black);
+            foreach (Rectangle rect in new Rectangle[] { BlackjackOcrLayout.Hit, BlackjackOcrLayout.Stand, BlackjackOcrLayout.Double, BlackjackOcrLayout.Split })
+                Paint(g, rect, Color.FromArgb(150, 0, 0));
+            foreach (string name in new string[] { "hit", "stand", "double", "split" })
+            {
+                Rectangle r = WordBox(name);
+                Color ink = name == "split" && !splitOn ? Color.FromArgb(145, 145, 145) : Color.White;
+                for (int i = 3; i < r.Width - 2; i += 5) Paint(g, new Rectangle(r.X + i, r.Y + 2, 2, r.Height - 4), ink);
+            }
+        }
+        return bitmap;
+    }
+    private sealed class FakeTextReader : IBlackjackOcrTextReader
+    {
+        internal volatile string Dealer = "Рука дилера: 10", Hand = "Ваша рука: 19";
+        internal volatile bool MissingSplit, Unavailable;
+        public BlackjackOcrDocument Recognize(Bitmap bitmap, Rectangle area, int scale, bool enhance)
+        {
+            if (Unavailable) throw new BlackjackOcrUnavailableException("fixture OCR language missing");
+            BlackjackOcrDocument doc = new BlackjackOcrDocument();
+            if (area == BlackjackOcrLayout.DealerText) doc.Text = Dealer;
+            else if (area == BlackjackOcrLayout.HandText || enhance)
+            {
+                doc.Text = Hand;
+                foreach (string name in new string[] { "hit", "stand", "double", "split" })
+                {
+                    if (name == "split" && MissingSplit) continue;
+                    string text = name == "hit" ? "Ещё" : name == "stand" ? "Хватит" : name == "double" ? "Удвоить" : "Разбить";
+                    Rectangle word = WordBox(name);
+                    if (area.Contains(word)) doc.Words.Add(new BlackjackOcrWord { Text = text, Bounds = word });
+                }
+            }
+            return doc;
+        }
+    }
+    private sealed class FakeCapture : IBlackjackCaptureSource, IBlackjackCaptureLocation, IDisposable
+    {
+        private readonly object sync = new object();
+        private Bitmap frame = Frame(false);
+        internal volatile bool Enabled;
+        internal volatile int DelayMs;
+        internal int Calls;
+        public bool Ready(Rectangle helper, out string reason)
+        { reason = Enabled ? "fixture ready" : "fixture focus lost"; return Enabled; }
+        public bool TryGameBounds(Rectangle helper, out Rectangle bounds)
+        { bounds = new Rectangle(0, 0, 1920, 1080); return Enabled; }
+        public bool TryCapture(Rectangle helper, out Bitmap result, out string reason)
+        {
+            Interlocked.Increment(ref Calls); int delay = DelayMs; if (delay > 0) Thread.Sleep(delay);
+            reason = Enabled ? "fixture ready" : "fixture focus lost"; result = null;
+            if (!Enabled) return false;
+            lock (sync) result = new Bitmap(frame);
+            return true;
+        }
+        internal void Set(Bitmap next) { lock (sync) { Bitmap old = frame; frame = new Bitmap(next); old.Dispose(); } }
+        public void Dispose() { lock (sync) frame.Dispose(); }
+    }
+    private static void ImageAndReadTests()
+    {
+        Rectangle game = new Rectangle(-1920, 10, 1920, 1080);
+        Check(BlackjackOcrLayout.OnScreen(game, BlackjackOcrLayout.Hit) == new Rectangle(-1067, 962, 140, 40), "relative layout supports negative monitor coordinates");
+        Check(BlackjackCapture.OverlapsImportantArea(new Rectangle(0, 0, 1920, 1080), new Rectangle(1100, 50, 100, 60)), "helper covering dealer OCR is blocked");
+        Check(BlackjackCapture.OverlapsImportantArea(new Rectangle(0, 0, 1920, 1080), new Rectangle(1300, 850, 100, 60)), "helper covering hand OCR is blocked");
+        Check(!BlackjackCapture.OverlapsImportantArea(new Rectangle(0, 0, 1920, 1080), new Rectangle(10, 600, 300, 400)), "helper beside OCR is permitted");
+        FakeTextReader text = new FakeTextReader(); BlackjackOcrTableReader reader = new BlackjackOcrTableReader(text);
+        using (Bitmap frame = Frame(false))
+        {
+            BlackjackOcrObservation o = reader.Read(frame);
+            Check(o.Dealer == "10" && o.Hand != null && o.Hand.Total == 19 && !o.Hand.Soft.HasValue, "OCR data parsed without rank training");
+            Check(o.Hit == true && o.Stand == true && o.Double == true && o.Split == false, "bright and dim labels are classified separately");
+            BlackjackOcrWord word = new BlackjackOcrWord { Text = "Разбить", Bounds = WordBox("split") };
+            using (Graphics g = Graphics.FromImage(frame)) Paint(g, word.Bounds, Color.White);
+            Check(!BlackjackOcrButtons.Brightness(frame, word, BlackjackOcrLayout.Split).HasValue, "uniform white occlusion cannot be an active button");
+        }
+        using (Bitmap frame = Frame(false))
+        {
+            text.MissingSplit = true;
+            BlackjackOcrObservation o = reader.Read(frame);
+            Check(!o.Split.HasValue && o.Signature == null, "an unreadable dim split label is unknown, not disabled");
+            text.MissingSplit = false;
+        }
+        using (Bitmap frame = Frame(true))
+        {
+            BlackjackOcrObservation o = reader.Read(frame);
+            Check(o.Split == true && !Advice(o, out _move), "bright split blocks an automatic recommendation");
+        }
+        using (Bitmap bad = new Bitmap(1300, 1300))
+        {
+            bool rejected = false; try { reader.Read(bad); } catch (ArgumentException) { rejected = true; }
+            Check(rejected, "unsupported aspect ratio is rejected");
+        }
+    }
+    private static BlackjackStrategy.Move _move;
+    private static void PumpUntil(Func<bool> condition, int timeout, string message)
+    {
+        Stopwatch timer = Stopwatch.StartNew();
+        while (!condition() && timer.ElapsedMilliseconds < timeout) { Application.DoEvents(); Thread.Sleep(20); }
+        Check(condition(), message);
+    }
+    private static void FormTests(string temp)
+    {
+        bool authorized = true; FakeTextReader text = new FakeTextReader();
+        using (FakeCapture capture = new FakeCapture())
+        using (BlackjackOcrForm form = new BlackjackOcrForm(temp, delegate { return authorized; }, capture, text))
+        {
+            form.Show(); Application.DoEvents();
+            CheckBox watching = (CheckBox)form.Controls.Find("visionWatching", false)[0];
+            CheckBox noSplit = (CheckBox)form.Controls.Find("visionNoSplit", false)[0];
+            CheckBox highlight = (CheckBox)form.Controls.Find("ocrHighlight", false)[0];
+            CheckBox history = (CheckBox)form.Controls.Find("ocrHistory", false)[0];
+            Label answer = (Label)form.Controls.Find("visionAdvice", false)[0];
+            Label status = (Label)form.Controls.Find("ocrStatus", false)[0];
+            Check(!watching.Checked && !noSplit.Checked && !history.Checked, "capture, no-split confirmation and history are opt-in");
+            Check(form.Controls.Find("visionManual", false).Length == 1, "manual fallback remains available");
+            highlight.Checked = false; history.Checked = true;
+            capture.Enabled = true; watching.Checked = true; noSplit.Checked = true;
+            PumpUntil(delegate { return answer.Text == "ХВАТИТ"; }, 15000, "two stable OCR observations produce an advisory stand");
+            string log = Path.Combine(temp, "BlackjackHelper", "blackjack_log.csv");
+            Check(File.Exists(log) && File.ReadAllLines(log).Length == 2, "opt-in history records one advice without screenshots");
+            Thread.Sleep(900); Application.DoEvents();
+            Check(File.ReadAllLines(log).Length == 2, "unchanged advice is not repeatedly logged");
+            text.Hand = "Ваша рука: 18";
+            PumpUntil(delegate { return !noSplit.Checked && answer.Text != "ХВАТИТ"; }, 10000, "a changed hand clears advice and confirmation");
+            text.Hand = "Ваша рука: 19";
+            PumpUntil(delegate { return ((Label)form.Controls.Find("ocrHand", false)[0]).Text.Contains("19"); }, 10000, "the next hand is visible");
+            Check(answer.Text != "ХВАТИТ", "an old confirmation cannot be reused");
+            noSplit.Checked = true;
+            PumpUntil(delegate { return answer.Text == "ХВАТИТ"; }, 15000, "re-confirmed hand requires two fresh frames");
+            capture.Enabled = false;
+            PumpUntil(delegate { return !noSplit.Checked && answer.Text != "ХВАТИТ"; }, 5000, "focus loss clears advice");
+            capture.Enabled = true; capture.DelayMs = 1800; noSplit.Checked = true;
+            int calls = Interlocked.CompareExchange(ref capture.Calls, 0, 0);
+            PumpUntil(delegate { return Interlocked.CompareExchange(ref capture.Calls, 0, 0) > calls; }, 5000, "slow capture began");
+            PumpUntil(delegate { return !noSplit.Checked; }, 8000, "stale capture clears confirmation");
+            Check(answer.Text != "ХВАТИТ", "stale frames never become advice");
+            watching.Checked = false; capture.DelayMs = 0; Application.DoEvents();
+            Thread.Sleep(400); Application.DoEvents(); calls = Interlocked.CompareExchange(ref capture.Calls, 0, 0);
+            Thread.Sleep(700); Application.DoEvents();
+            Check(Interlocked.CompareExchange(ref capture.Calls, 0, 0) == calls, "turning off capture prevents new scans");
+            text.Unavailable = true; watching.Checked = true;
+            PumpUntil(delegate { return !watching.Checked && status.Text.Contains("missing"); }, 10000, "missing OCR language stops capture and preserves manual fallback");
+            text.Unavailable = false; capture.DelayMs = 700; watching.Checked = true;
+            calls = Interlocked.CompareExchange(ref capture.Calls, 0, 0);
+            PumpUntil(delegate { return Interlocked.CompareExchange(ref capture.Calls, 0, 0) > calls; }, 5000, "capture began before revocation");
+            authorized = false; form.RevokeAuthorization("test");
+            PumpUntil(delegate { return form.IsDisposed; }, 4000, "revocation closes OCR form");
+            PumpUntil(delegate { return form.Finish(); }, 6000, "revocation drains the read-only worker");
+        }
+    }
+    private static void WindowsOcrSmoke()
+    {
+        using (Bitmap image = new Bitmap(440, 100, PixelFormat.Format32bppArgb))
+        {
+            using (Graphics g = Graphics.FromImage(image))
+            using (Font font = new Font("Arial", 38, FontStyle.Bold))
+            { g.Clear(Color.White); g.DrawString("12345", font, Brushes.Black, 8, 8); }
+            try
+            {
+                BlackjackOcrDocument doc = new WindowsBlackjackOcrTextReader("en-US").Recognize(image, new Rectangle(0, 0, 440, 100), 1, false);
+                Check(doc.Text.Replace(" ", "").Contains("12345"), "real Windows OCR reads a generated number in memory");
+                Console.WriteLine("Windows OCR synthetic English smoke: passed.");
+            }
+            catch (BlackjackOcrUnavailableException ex)
+            { Console.WriteLine("Windows OCR synthetic smoke skipped (language/runtime unavailable): " + ex.Message); }
+        }
+    }
+    [STAThread]
+    public static int Main()
+    {
+        string temp = Path.Combine(Path.GetTempPath(), "blackjack-ocr-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        try
+        {
+            ParserTests(); AdvisorTests(); ImageAndReadTests(); WindowsOcrSmoke(); FormTests(temp);
+            Console.WriteLine("PASS: " + count + " OCR, strategy, freshness, UI and authorization assertions. GTA5 was not tested.");
+            return 0;
+        }
+        catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+        finally { try { Directory.Delete(temp, true); } catch (Exception) { } }
+    }
+}

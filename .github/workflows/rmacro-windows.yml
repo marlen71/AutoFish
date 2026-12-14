@@ -52,6 +52,11 @@ jobs:
         shell: powershell
         run: .\rmacro\tests\Run-BlackjackVision.ps1
 
+      - name: Test BlackJack Windows OCR, safety gates and manual fallback
+        timeout-minutes: 4
+        shell: powershell
+        run: .\rmacro\tests\Run-BlackjackOcr.ps1
+
       - name: Test trusted loader update selection
         shell: powershell
         run: .\rmacro\tests\Run-UpdatePolicy.ps1
