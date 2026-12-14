@@ -228,6 +228,9 @@ namespace RMacro
             using (BlackjackForm form = new BlackjackForm(HasAccess))
             {
                 manualForm = form;
+                form.StartPosition = FormStartPosition.Manual;
+                Rectangle area = Screen.FromControl(this).WorkingArea;
+                form.Location = new Point(Math.Max(area.Left, area.Right - form.Width - 12), area.Top + 8);
                 if (useSample && HasAccess())
                 {
                     ((ComboBox)form.Controls.Find("blackjackDealer", false)[0]).SelectedItem = sample.Dealer;
