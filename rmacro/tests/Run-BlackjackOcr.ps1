@@ -16,7 +16,8 @@ try {
         [System.Diagnostics.Process].Assembly.Location, [System.Linq.Enumerable].Assembly.Location,
         [System.Drawing.Color].Assembly.Location, [System.Windows.Forms.Form].Assembly.Location
     ) + @(Get-BlackjackOcrReferences) | Select-Object -Unique
-    $argsForCsc = @('/nologo', '/noconfig', '/target:exe', '/utf8output', '/warnaserror+', "/out:$exe")
+    # The WinRT 4.0 facade reference is unified by newer .NET Framework versions.
+    $argsForCsc = @('/nologo', '/noconfig', '/target:exe', '/utf8output', '/warnaserror+', '/nowarn:1701', "/out:$exe")
     foreach ($reference in $references) { $argsForCsc += "/reference:$reference" }
     $argsForCsc += $sources
     $ErrorActionPreference = 'Continue'

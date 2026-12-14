@@ -4,8 +4,10 @@ function Get-BlackjackOcrReferences {
     $runtime = [System.Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()
     $references = @((Join-Path $runtime 'System.Runtime.WindowsRuntime.dll'))
     $facadeCandidates = @(
-        (Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8\Facades\System.Runtime.dll'),
-        (Join-Path $runtime 'Facades\System.Runtime.dll')
+        (Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.5.2\Facades\System.Runtime.dll'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.5.1\Facades\System.Runtime.dll'),
+        (Join-Path $runtime 'Facades\System.Runtime.dll'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8\Facades\System.Runtime.dll')
     )
     $facade = $facadeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     if (-not $facade) { throw 'The .NET Framework System.Runtime facade is required to build Windows OCR.' }

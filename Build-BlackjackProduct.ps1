@@ -23,7 +23,9 @@ $references = @(
     [System.Diagnostics.Process].Assembly.Location, [System.Linq.Enumerable].Assembly.Location,
     [System.Drawing.Color].Assembly.Location, [System.Windows.Forms.Form].Assembly.Location
 ) + @(Get-BlackjackOcrReferences) | Select-Object -Unique
-$arguments = @('/nologo', '/noconfig', '/target:library', '/platform:anycpu', '/optimize+', '/utf8output', '/warnaserror+', "/out:$output")
+# Windows SDK metadata references System.Runtime 4.0; newer framework facades
+# unify it at runtime. Suppress only this expected compatibility warning.
+$arguments = @('/nologo', '/noconfig', '/target:library', '/platform:anycpu', '/optimize+', '/utf8output', '/warnaserror+', '/nowarn:1701', "/out:$output")
 foreach ($reference in $references) { $arguments += "/reference:$reference" }
 $arguments += $sources
 $previousPreference = $ErrorActionPreference
