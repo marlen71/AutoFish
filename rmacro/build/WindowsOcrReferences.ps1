@@ -11,7 +11,11 @@ function Get-BlackjackOcrReferences {
     if (-not $facade) { throw 'The .NET Framework System.Runtime facade is required to build Windows OCR.' }
     $references += $facade
     $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\UnionMetadata'
-    $metadata = @(Get-ChildItem -Path (Join-Path $sdk '*\Windows.winmd') -File -ErrorAction SilentlyContinue | Sort-Object FullName -Descending)
+    # UnionMetadata also contains a Facade directory with type forwarders,
+    # which is not the combined metadata needed for desktop OCR.
+    $metadata = @(Get-ChildItem -Path (Join-Path $sdk '*\Windows.winmd') -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Directory.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
+        Sort-Object { [Version]$_.Directory.Name } -Descending)
     if ($metadata.Count -gt 0) { $references += $metadata[0].FullName }
     elseif (Test-Path -LiteralPath (Join-Path $sdk 'Windows.winmd')) { $references += (Join-Path $sdk 'Windows.winmd') }
     else {
