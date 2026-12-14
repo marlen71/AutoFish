@@ -541,8 +541,8 @@ internal static class RMacroTestRunner
         byte[] module = File.ReadAllBytes(modulePath);
         AssemblyName identity = AssemblyName.GetAssemblyName(modulePath);
         Version moduleVersion = new Version(identity.Version.Major, identity.Version.Minor, identity.Version.Build);
-        Check(identity.Name == "BlackjackProduct" && moduleVersion.ToString(3) == ProductUpdateStore.BlackjackEmbeddedVersion,
-            "BlackJack module identity matches the embedded baseline");
+        Check(identity.Name == "BlackjackProduct" && moduleVersion > new Version(ProductUpdateStore.BlackjackEmbeddedVersion),
+            "BlackJack module is newer than the unchanged embedded baseline");
         bool rejected = false;
         try { ProductWindow.ValidateModule(module, moduleVersion); }
         catch (InvalidOperationException) { rejected = true; }
@@ -583,7 +583,7 @@ internal static class RMacroTestRunner
                 Interlocked.Increment(ref blackjackChecks);
                 UpdateRelease release = new UpdateRelease { Version = moduleVersion, Tag = "blackjack-product-v" + moduleVersion.ToString(3),
                     AssetName = "BlackjackProduct.dll", Size = module.Length, Sha256 = LoaderUpdater.Hash(module) };
-                ProductSelection prepared = ProductUpdateStore.CheckAndInstall(ProductDefinition.Blackjack, local, new Version(0, 0, 0),
+                ProductSelection prepared = ProductUpdateStore.CheckAndInstall(ProductDefinition.Blackjack, local, new Version(ProductUpdateStore.BlackjackEmbeddedVersion),
                     delegate(Version current) { return release; }, delegate(UpdateRelease r) { return module; }, ProductWindow.ValidateBlackjackModule);
                 if (!prepared.HasPendingInstallation || File.Exists(Path.Combine(local, "Products", "blackjack", "installed.txt")))
                     throw new Exception("Blackjack module was committed before its window opened.");
@@ -592,6 +592,14 @@ internal static class RMacroTestRunner
             host.Run(delegate(LoaderForm form) { Find<SoftButton>(form, "launchButton").PerformClick(); });
             WaitUntil(delegate { return host.Value(delegate(LoaderForm f) { Form window = Field<Form>(f, "fishForm");
                 return window != null && window.Visible && window.GetType().Assembly.GetName().Name == "BlackjackProduct" && !Field<bool>(f, "busy"); }); }, 12000, "separate Blackjack module opens");
+            host.Run(delegate(LoaderForm form)
+            {
+                Form window = Field<Form>(form, "fishForm");
+                Check(!((CheckBox)window.Controls.Find("visionWatching", false)[0]).Checked,
+                    "BlackJack screen observation is opt-in");
+                Check(window.Controls.Find("visionManual", false).Length == 1,
+                    "separate BlackJack module retains the manual fallback");
+            });
             Check(File.Exists(Path.Combine(root, "blackjack-profile", "Products", "blackjack", "installed.txt")),
                 "Blackjack module commits only after its real window opens");
             Check(!File.Exists(Path.Combine(root, "blackjack-profile", "Products", "rmfish", "installed.txt")),

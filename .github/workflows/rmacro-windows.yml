@@ -47,6 +47,11 @@ jobs:
         shell: powershell
         run: .\rmacro\tests\Run-Blackjack.ps1
 
+      - name: Test experimental BlackJack screen recognition and safety gates
+        timeout-minutes: 3
+        shell: powershell
+        run: .\rmacro\tests\Run-BlackjackVision.ps1
+
       - name: Test trusted loader update selection
         shell: powershell
         run: .\rmacro\tests\Run-UpdatePolicy.ps1

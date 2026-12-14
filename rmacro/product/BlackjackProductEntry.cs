@@ -6,14 +6,14 @@ using RMacro;
 [assembly: AssemblyTitle("BlackJack Helper Product")]
 [assembly: AssemblyDescription("BlackJack Helper product module for Eternal Core")]
 [assembly: AssemblyProduct("BlackJack Helper")]
-[assembly: AssemblyVersion("0.1.0.0")]
-[assembly: AssemblyFileVersion("0.1.0.0")]
-[assembly: AssemblyInformationalVersion("0.1.0")]
+[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyFileVersion("0.2.0.0")]
+[assembly: AssemblyInformationalVersion("0.2.0")]
 
 namespace BlackjackHelper
 {
-    // Same framework-only contract as RMFish. This read-only product creates no
-    // input worker; revocation still disables calculations immediately.
+    // Same framework-only contract as RMFish. Capture is optional and read-only;
+    // revocation stops new observations and closes both advisor windows.
     public static class ProductEntry
     {
         public const int ContractVersion = 1;
@@ -21,17 +21,17 @@ namespace BlackjackHelper
         public static Form Create(string directory, string settingsRoot, Func<bool> authorized)
         {
             if (authorized == null) throw new ArgumentNullException("authorized");
-            return new BlackjackForm(authorized);
+            return new BlackjackVisionForm(settingsRoot, authorized);
         }
 
         public static void Revoke(Form form, string reason)
         {
-            BlackjackForm product = form as BlackjackForm;
+            BlackjackVisionForm product = form as BlackjackVisionForm;
             if (product == null) throw new ArgumentException("Unexpected BlackJack Helper window.");
             product.RevokeAuthorization(reason);
         }
 
         public static bool Finish(Form form)
-        { return form is BlackjackForm; }
+        { BlackjackVisionForm product = form as BlackjackVisionForm; return product != null && product.Finish(); }
     }
 }

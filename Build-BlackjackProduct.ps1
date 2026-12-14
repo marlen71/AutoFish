@@ -14,6 +14,8 @@ $null = New-Item -ItemType Directory -Path $OutputDirectory -Force
 $output = Join-Path (Resolve-Path -LiteralPath $OutputDirectory).Path 'BlackjackProduct.dll'
 $sources = @(
     'rmacro\client\BlackjackStrategy.cs', 'rmacro\client\BlackjackForm.cs',
+    'rmacro\client\BlackjackVision.cs', 'rmacro\client\BlackjackCapture.cs',
+    'rmacro\client\BlackjackTrainingForm.cs', 'rmacro\client\BlackjackVisionForm.cs',
     'rmacro\product\BlackjackProductEntry.cs'
 ) | ForEach-Object { Join-Path $PSScriptRoot $_ }
 $references = @(
@@ -22,6 +24,10 @@ $references = @(
 ) | Select-Object -Unique
 $arguments = @('/nologo', '/noconfig', '/target:library', '/platform:anycpu', '/optimize+', '/utf8output', '/warnaserror+', "/out:$output")
 foreach ($reference in $references) { $arguments += "/reference:$reference" }
+foreach ($asset in @('rank_8.png', 'rank_10.png', 'rank_Q.png', 'button_hit.png', 'button_stand.png', 'button_double.png', 'button_split_disabled.png')) {
+    $path = Join-Path $PSScriptRoot ("rmacro\blackjack\assets\" + $asset)
+    $arguments += "/resource:$path,BlackjackVision.$asset"
+}
 $arguments += $sources
 $previousPreference = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
