@@ -6,9 +6,9 @@ using RMacro;
 [assembly: AssemblyTitle("BlackJack Helper Product")]
 [assembly: AssemblyDescription("BlackJack Helper product module for Eternal Core")]
 [assembly: AssemblyProduct("BlackJack Helper")]
-[assembly: AssemblyVersion("0.2.0.0")]
-[assembly: AssemblyFileVersion("0.2.0.0")]
-[assembly: AssemblyInformationalVersion("0.2.0")]
+[assembly: AssemblyVersion("0.2.1.0")]
+[assembly: AssemblyFileVersion("0.2.1.0")]
+[assembly: AssemblyInformationalVersion("0.2.1")]
 
 namespace BlackjackHelper
 {

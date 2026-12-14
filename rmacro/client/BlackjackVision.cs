@@ -167,15 +167,17 @@ namespace RMacro
         internal bool? CanDouble, CanSplit;
         // Dealer first, then player cards in display order. No full frame kept.
         internal byte[][] Glyphs;
-        internal string Signature
+        internal string ObservedSignature
         {
             get
             {
-                if (!IsPlayerTurn || !Recognized || !LibraryComplete || Player == null || Player.Length != 2 ||
+                if (!IsPlayerTurn || !Recognized || String.IsNullOrEmpty(Dealer) || Player == null || Player.Length != 2 ||
+                    String.IsNullOrEmpty(Player[0]) || String.IsNullOrEmpty(Player[1]) ||
                     !CanDouble.HasValue || !CanSplit.HasValue) return null;
                 return Dealer + "|" + String.Join(",", Player) + "|" + CanDouble + "|" + CanSplit;
             }
         }
+        internal string Signature { get { return LibraryComplete ? ObservedSignature : null; } }
     }
 
     // Requires two identical observations. A missing/invalid frame always
@@ -188,6 +190,21 @@ namespace RMacro
             string current = observation == null ? null : observation.Signature;
             if (current == null) { last = null; return false; }
             bool stable = current == last; last = current; return stable;
+        }
+    }
+
+    // A user's no-split confirmation applies only to the observed hand and
+    // button states. A changed or uncertain observation requires re-confirming.
+    internal sealed class BlackjackVisionConfirmation
+    {
+        private string confirmed;
+        internal void Reset() { confirmed = null; }
+        internal bool Accept(BlackjackObservation observation)
+        {
+            string current = observation == null || observation.CanSplit != false ? null : observation.ObservedSignature;
+            if (current == null) { confirmed = null; return false; }
+            if (confirmed == null) { confirmed = current; return true; }
+            return current == confirmed;
         }
     }
 

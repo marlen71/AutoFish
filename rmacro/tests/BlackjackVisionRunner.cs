@@ -47,6 +47,15 @@ internal static class BlackjackVisionRunner
     {
         BlackjackLiveAdvisor advisor = new BlackjackLiveAdvisor(); string advice;
         BlackjackObservation good = ValidObservation();
+        BlackjackVisionConfirmation confirmation = new BlackjackVisionConfirmation();
+        Check(!confirmation.Accept(null), "confirmation is not valid without a frame");
+        Check(confirmation.Accept(good) && confirmation.Accept(good), "confirmation belongs to an unchanged hand");
+        BlackjackObservation changed = ValidObservation(); changed.Dealer = "6";
+        Check(!confirmation.Accept(changed), "a changed hand invalidates the no-split confirmation");
+        confirmation.Reset(); Check(confirmation.Accept(changed), "a new hand requires a new confirmation");
+        BlackjackObservation obscured = ValidObservation(); obscured.CanDouble = null;
+        Check(!confirmation.Accept(obscured), "unknown buttons invalidate the no-split confirmation");
+        confirmation.Reset(); Check(confirmation.Accept(good), "confirmation can be re-armed after uncertainty");
         Check(!advisor.TryRecommend(good, false, out advice) && advice == null, "no advice without no-split attestation");
         Check(!advisor.TryRecommend(good, true, out advice), "one frame does not produce advice");
         Check(advisor.TryRecommend(good, true, out advice) && advice == "ХВАТИТ", "two stable complete frames produce conditional advice");
@@ -191,9 +200,13 @@ internal static class BlackjackVisionRunner
             {
                 Paint(unknown, 752, 703, 25, 21, Color.White); capture.Set(unknown);
             }
-            PumpUntil(delegate { return cards.Text.Contains("?") && !answer.Text.Contains("ОРИЕНТИР"); }, 8000, "unknown live rank clears the advice");
+            PumpUntil(delegate { return cards.Text.Contains("?") && !answer.Text.Contains("ОРИЕНТИР") && !notSplit.Checked; }, 8000,
+                "unknown live rank clears the advice and confirmation");
             using (Bitmap original = new Bitmap(path)) capture.Set(original);
-            PumpUntil(delegate { return answer.Text.Contains("ОРИЕНТИР: ХВАТИТ"); }, 12000, "new frames must again agree");
+            PumpUntil(delegate { return cards.Text.Contains("8 10"); }, 8000, "the original hand is visible again");
+            Check(!answer.Text.Contains("ОРИЕНТИР"), "recognition alone does not restore the previous confirmation");
+            notSplit.Checked = true;
+            PumpUntil(delegate { return answer.Text.Contains("ОРИЕНТИР: ХВАТИТ"); }, 12000, "re-confirmed new frames must again agree");
             capture.Enabled = false;
             PumpUntil(delegate { return !notSplit.Checked && !answer.Text.Contains("ОРИЕНТИР") && cards.Text.Contains("—"); }, 5000, "focus loss clears the hand and split confirmation");
             capture.Enabled = true; capture.DelayMs = 1800; notSplit.Checked = true;

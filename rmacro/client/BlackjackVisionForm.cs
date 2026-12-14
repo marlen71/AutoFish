@@ -20,6 +20,7 @@ namespace RMacro
         private readonly CheckBox watching, noSplit;
         private readonly Label status, visibleCards, visibleButtons, answer, libraryInfo;
         private readonly BlackjackLiveAdvisor advisor = new BlackjackLiveAdvisor();
+        private readonly BlackjackVisionConfirmation confirmation = new BlackjackVisionConfirmation();
         private BlackjackRankLibrary library;
         private BlackjackObservation trainingSnapshot;
         private DateTime trainingTime;
@@ -51,7 +52,7 @@ namespace RMacro
             noSplit = new CheckBox(); noSplit.Name = "visionNoSplit";
             noSplit.Text = "Я проверил: это не рука после разделения";
             noSplit.SetBounds(14, 203, 400, 31); Controls.Add(noSplit);
-            noSplit.CheckedChanged += delegate { advisor.Reset(); answer.Text = "Ожидание нового кадра."; };
+            noSplit.CheckedChanged += delegate { confirmation.Reset(); advisor.Reset(); answer.Text = "Ожидание нового кадра."; };
             answer = AddLabel("Подсказки пока нет.", 14, 240, 400, 45); answer.Name = "visionAdvice";
             answer.Font = new Font(Font, FontStyle.Bold);
             libraryInfo = AddLabel("", 14, 292, 400, 43); libraryInfo.Name = "visionLibrary";
@@ -87,7 +88,7 @@ namespace RMacro
         }
         private void ClearLive(string reason)
         {
-            advisor.Reset(); lastFrameStart = 0;
+            confirmation.Reset(); advisor.Reset(); lastFrameStart = 0;
             status.Text = reason; visibleCards.Text = "Дилер: —     Ваши карты: —";
             visibleButtons.Text = "Взять/Хватит: —; ×2: —; Сплит: —"; answer.Text = "Подсказки пока нет.";
         }
@@ -180,6 +181,12 @@ namespace RMacro
             {
                 noSplit.Checked = false;
                 if (observation.CanSplit == true) observation.Note = "Возможно разделение: авто-подсказка отключена. Проверьте вручную.";
+            }
+            if (noSplit.Checked && !confirmation.Accept(observation))
+            {
+                noSplit.Checked = false;
+                if (observation.ObservedSignature != null)
+                    observation.Note = "Карты или кнопки изменились. Проверьте раздачу и подтвердите снова.";
             }
             status.Text = observation.Note;
             visibleCards.Text = "Дилер: " + Display(observation.Dealer) + "     Ваши карты: " +
