@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
 using RMacro;
@@ -216,6 +217,23 @@ internal static class BlackjackOcrRunner
         while (!condition() && timer.ElapsedMilliseconds < timeout) { Application.DoEvents(); Thread.Sleep(20); }
         Check(condition(), message);
     }
+    private static void HighlightTests()
+    {
+        using (BlackjackOcrHighlight border = new BlackjackOcrHighlight())
+        {
+            Rectangle target = new Rectangle(250, 200, 140, 40);
+            border.Mark(target, 1, 1); Application.DoEvents();
+            Rectangle outer = target; outer.Inflate(2, 2);
+            Check(border.Visible && border.Bounds == outer, "highlight surrounds the requested button");
+            Check(border.Region.IsVisible(0, 0) && !border.Region.IsVisible(outer.Width / 2, outer.Height / 2),
+                "highlight is a border and leaves the button itself uncovered");
+            PropertyInfo property = typeof(BlackjackOcrHighlight).GetProperty("CreateParams", BindingFlags.Instance | BindingFlags.NonPublic);
+            CreateParams cp = (CreateParams)property.GetValue(border, null);
+            Check((cp.ExStyle & 0x20) != 0 && (cp.ExStyle & 0x08000000) != 0, "highlight is click-through and non-activating");
+            Check(Form.ActiveForm != border, "showing a highlight does not activate it");
+            border.Hide(); Check(!border.Visible, "highlight can be removed immediately");
+        }
+    }
     private static void FormTests(string temp)
     {
         bool authorized = true; FakeTextReader text = new FakeTextReader();
@@ -231,9 +249,10 @@ internal static class BlackjackOcrRunner
             Label status = (Label)form.Controls.Find("ocrStatus", false)[0];
             Check(!watching.Checked && !noSplit.Checked && !history.Checked, "capture, no-split confirmation and history are opt-in");
             Check(form.Controls.Find("visionManual", false).Length == 1, "manual fallback remains available");
-            highlight.Checked = false; history.Checked = true;
+            history.Checked = true;
             capture.Enabled = true; watching.Checked = true; noSplit.Checked = true;
             PumpUntil(delegate { return answer.Text == "ХВАТИТ"; }, 15000, "two stable OCR observations produce an advisory stand");
+            Check(highlight.Checked && form.OwnedForms.Length == 1 && form.OwnedForms[0].Visible, "a stable advice shows the highlight");
             string log = Path.Combine(temp, "BlackjackHelper", "blackjack_log.csv");
             Check(File.Exists(log) && File.ReadAllLines(log).Length == 2, "opt-in history records one advice without screenshots");
             Thread.Sleep(900); Application.DoEvents();
@@ -247,6 +266,7 @@ internal static class BlackjackOcrRunner
             PumpUntil(delegate { return answer.Text == "ХВАТИТ"; }, 15000, "re-confirmed hand requires two fresh frames");
             capture.Enabled = false;
             PumpUntil(delegate { return !noSplit.Checked && answer.Text != "ХВАТИТ"; }, 5000, "focus loss clears advice");
+            Check(!form.OwnedForms[0].Visible, "focus loss hides the highlight");
             capture.Enabled = true; capture.DelayMs = 1800; noSplit.Checked = true;
             int calls = Interlocked.CompareExchange(ref capture.Calls, 0, 0);
             PumpUntil(delegate { return Interlocked.CompareExchange(ref capture.Calls, 0, 0) > calls; }, 5000, "slow capture began");
@@ -283,6 +303,25 @@ internal static class BlackjackOcrRunner
             { Console.WriteLine("Windows OCR synthetic smoke skipped (language/runtime unavailable): " + ex.Message); }
         }
     }
+    private static void RussianOcrSmoke()
+    {
+        using (Bitmap image = new Bitmap(640, 100, PixelFormat.Format32bppArgb))
+        {
+            using (Graphics g = Graphics.FromImage(image))
+            using (Font font = new Font("Arial", 30, FontStyle.Bold))
+            { g.Clear(Color.White); g.DrawString("Рука дилера: 10", font, Brushes.Black, 8, 8); }
+            try
+            {
+                BlackjackOcrDocument doc = new WindowsBlackjackOcrTextReader("ru-RU").Recognize(image, new Rectangle(0, 0, 640, 100), 1, false);
+                string dealer;
+                Check(BlackjackOcrParser.Dealer(doc.Text, out dealer) == BlackjackOcrParser.ParseState.Found && dealer == "10",
+                    "real Russian Windows OCR reads a generated dealer line");
+                Console.WriteLine("Windows OCR synthetic Russian smoke: passed.");
+            }
+            catch (BlackjackOcrUnavailableException ex)
+            { Console.WriteLine("Windows OCR synthetic Russian smoke skipped (language/runtime unavailable): " + ex.Message); }
+        }
+    }
     [STAThread]
     public static int Main()
     {
@@ -290,7 +329,7 @@ internal static class BlackjackOcrRunner
         Directory.CreateDirectory(temp);
         try
         {
-            ParserTests(); AdvisorTests(); ImageAndReadTests(); WindowsOcrSmoke(); FormTests(temp);
+            ParserTests(); AdvisorTests(); ImageAndReadTests(); WindowsOcrSmoke(); RussianOcrSmoke(); HighlightTests(); FormTests(temp);
             Console.WriteLine("PASS: " + count + " OCR, strategy, freshness, UI and authorization assertions. GTA5 was not tested.");
             return 0;
         }

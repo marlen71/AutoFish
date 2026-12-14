@@ -26,17 +26,19 @@ namespace RMacro
         internal WindowsBlackjackOcrTextReader(string language) { this.language = language; }
         public BlackjackOcrDocument Recognize(Bitmap normalized, Rectangle area, int scale, bool enhance)
         {
-            try
+            if (backend == null)
             {
-                if (backend == null) backend = new WindowsBlackjackOcrBackend(language);
-                return ((WindowsBlackjackOcrBackend)backend).Recognize(normalized, area, scale, enhance);
+                try { backend = new WindowsBlackjackOcrBackend(language); }
+                catch (BlackjackOcrUnavailableException) { throw; }
+                catch (TypeLoadException) { throw Missing(); }
+                catch (FileNotFoundException) { throw Missing(); }
+                catch (FileLoadException) { throw Missing(); }
+                catch (PlatformNotSupportedException) { throw Missing(); }
+                catch (System.Runtime.InteropServices.COMException) { throw Missing(); }
             }
-            catch (BlackjackOcrUnavailableException) { throw; }
-            catch (TypeLoadException) { throw Missing(); }
-            catch (FileNotFoundException) { throw Missing(); }
-            catch (FileLoadException) { throw Missing(); }
-            catch (PlatformNotSupportedException) { throw Missing(); }
-            catch (System.Runtime.InteropServices.COMException) { throw Missing(); }
+            // A decoding/recognition error after initialization is not evidence
+            // that the language is absent. Let the caller discard this frame.
+            return ((WindowsBlackjackOcrBackend)backend).Recognize(normalized, area, scale, enhance);
         }
         private static BlackjackOcrUnavailableException Missing()
         { return new BlackjackOcrUnavailableException("Windows OCR недоступен. Нужны Windows 10/11 и установленное распознавание русского языка; используйте ручной ввод."); }
