@@ -177,6 +177,8 @@ internal static class BlackjackOcrRunner
     }
     private static void ImageAndReadTests()
     {
+        Check(BlackjackCapture.IsGameProcess("GTA5") && BlackjackCapture.IsGameProcess("gta5_enhanced"), "both exact GTA process names are allowed");
+        Check(!BlackjackCapture.IsGameProcess("GTA5_other") && !BlackjackCapture.IsGameProcess("RMRP") && !BlackjackCapture.IsGameProcess(null), "window titles and unrelated processes are not trusted");
         Rectangle game = new Rectangle(-1920, 10, 1920, 1080);
         Check(BlackjackOcrLayout.OnScreen(game, BlackjackOcrLayout.Hit) == new Rectangle(-1067, 962, 140, 40), "relative layout supports negative monitor coordinates");
         Check(BlackjackCapture.OverlapsImportantArea(new Rectangle(0, 0, 1920, 1080), new Rectangle(1100, 50, 100, 60)), "helper covering dealer OCR is blocked");

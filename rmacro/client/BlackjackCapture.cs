@@ -77,6 +77,11 @@ namespace RMacro
                 helper.IntersectsWith(OcrArea(bounds, 700, 20, 540, 162)) ||
                 helper.IntersectsWith(OcrArea(bounds, 520, 760, 900, 320));
         }
+        internal static bool IsGameProcess(string name)
+        {
+            return String.Equals(name, "GTA5", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(name, "GTA5_Enhanced", StringComparison.OrdinalIgnoreCase);
+        }
         internal static bool GameReady(Rectangle helper, out IntPtr window, out Rectangle bounds, out string reason)
         {
             bounds = Rectangle.Empty; window = GetForegroundWindow();
@@ -87,7 +92,7 @@ namespace RMacro
             try
             {
                 using (Process process = Process.GetProcessById((int)pid))
-                    if (!String.Equals(process.ProcessName, "GTA5", StringComparison.OrdinalIgnoreCase)) return false;
+                    if (!IsGameProcess(process.ProcessName)) return false;
                 if (!Bounds(window, out bounds))
                 {
                     reason = "Окно GTA5 должно быть полностью видно, 16:9, не меньше 1280×720; свёрнутый режим не поддерживается.";
