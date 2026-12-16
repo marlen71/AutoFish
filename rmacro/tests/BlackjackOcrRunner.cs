@@ -53,6 +53,11 @@ internal static class BlackjackOcrRunner
         Check(BlackjackOcrParser.Dealer("Рука дилера:\n6", out dealer) != BlackjackOcrParser.ParseState.Found, "a number on another line is not the dealer value");
         Check(BlackjackOcrParser.Hand("Ваша рука:\n5", out multiple) == null, "a number on another line is not the player total");
         Check(BlackjackOcrParser.Hand("Ваша рука: 25", out multiple) == null && BlackjackOcrParser.HasHandLabel("Ваша рука: 25"), "bust stays invalid rather than retrying as five");
+        Check(BlackjackOcrParser.TruncatedHandPrefix("аша рука: 1") == "1" &&
+            BlackjackOcrParser.TruncatedHandPrefix("рука: 25") == null &&
+            BlackjackOcrParser.TruncatedHandPrefix("рука: 1/") == null, "only a single incomplete digit can be retried");
+        Check(BlackjackOcrParser.Hand("Ваша рука: 13\nРука: ?", out multiple) == null && multiple,
+            "an additional unreadable hand label blocks advice");
         Check(BlackjackOcrParser.HasResult("Дилер открывает карты") && BlackjackOcrParser.HasResult("Ставки открыты") &&
             BlackjackOcrParser.HasResult("Сделать ставку") && BlackjackOcrParser.HasResult("Подсчёт"), "known non-turn phases block advice");
         Check(!BlackjackOcrParser.HasResult("Ваша рука: 13\nСтавка: 5\nВаш ход"), "ordinary stake text does not suppress a player turn");
@@ -135,7 +140,7 @@ internal static class BlackjackOcrRunner
     private sealed class FakeTextReader : IBlackjackOcrTextReader
     {
         internal volatile string Dealer = "Рука дилера: 10", Hand = "Ваша рука: 19";
-        internal volatile string BrightDealer = "", BrightHand = "";
+        internal volatile string BrightDealer = "", BrightHand = "", FocusedHand = "";
         internal volatile bool MissingSplit, Unavailable;
         public BlackjackOcrDocument Recognize(Bitmap bitmap, Rectangle area, int scale, BlackjackOcrPreprocess preprocess)
         {
@@ -143,6 +148,7 @@ internal static class BlackjackOcrRunner
             BlackjackOcrDocument doc = new BlackjackOcrDocument();
             if (area == BlackjackOcrLayout.DealerText)
                 doc.Text = preprocess == BlackjackOcrPreprocess.BrightText ? BrightDealer : Dealer;
+            else if (area == BlackjackOcrLayout.HandFocus) doc.Text = FocusedHand;
             else if (area == BlackjackOcrLayout.HandText || preprocess == BlackjackOcrPreprocess.Contrast)
             {
                 doc.Text = preprocess == BlackjackOcrPreprocess.BrightText ? BrightHand : Hand;
@@ -226,12 +232,21 @@ internal static class BlackjackOcrRunner
             // contains no labelled value. Its output still requires the same
             // button, split, confirmation and stability checks.
             text.Dealer = "noise"; text.BrightDealer = "Рука дилера: 10";
-            text.Hand = "noise"; text.BrightHand = "Ваша рука: 13";
+            text.Hand = "noise"; text.BrightHand = "Ваша рука: 13"; text.FocusedHand = "Ваша рука: 13";
             BlackjackOcrObservation found = reader.Read(frame); BlackjackStrategy.Move move;
             Check(found.Dealer == "10" && found.Hand != null && found.Hand.Total == 13,
                 "enhanced text can recover missing labelled totals");
             Check(Advice(found, out move) && move == BlackjackStrategy.Move.Hit,
                 "three-card total 13 versus 10 conditionally hits when hard and soft agree");
+            text.Dealer = "Рука дилера: 10"; text.Hand = "аша рука: 1";
+            found = reader.Read(frame);
+            Check(found.Hand != null && found.Hand.Total == 13, "a partial digit can be recovered only by two agreeing views");
+            text.BrightHand = "Ваша рука: 12";
+            Check(reader.Read(frame).Hand == null, "disagreement between recovery views blocks a hand");
+            text.BrightHand = "Ваша рука: 20"; text.FocusedHand = "Ваша рука: 20";
+            Check(reader.Read(frame).Hand == null, "recovered total must start with the observed incomplete digit");
+            text.BrightHand = "Ваша рука: 13"; text.FocusedHand = "Ваша рука: 13"; text.Hand = "Ваша рука: 1/";
+            Check(reader.Read(frame).Hand == null, "an incomplete soft total is not rescued as a hard hand");
 
             text.Dealer = "Рука дилера: 18"; text.BrightDealer = "Рука дилера: 10";
             Check(reader.Read(frame).Dealer == null, "enhanced OCR cannot override a conflicting dealer total");

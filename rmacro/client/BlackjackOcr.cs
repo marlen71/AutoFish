@@ -17,6 +17,9 @@ namespace RMacro
         internal static readonly Rectangle DealerText = new Rectangle(700, 20, 540, 155);
         // The original script requested 330 pixels from y=760; clamp it to 1080.
         internal static readonly Rectangle HandText = new Rectangle(520, 760, 900, 320);
+        // A tighter second view improves OCR on a busy full-width background.
+        // The full-width view is retained to detect other/split hands.
+        internal static readonly Rectangle HandFocus = new Rectangle(780, 760, 364, 320);
         internal static readonly Rectangle Hit = new Rectangle(780, 948, 180, 44);
         internal static readonly Rectangle Stand = new Rectangle(964, 948, 180, 44);
         internal static readonly Rectangle Double = new Rectangle(780, 996, 180, 44);
@@ -144,7 +147,7 @@ namespace RMacro
         internal static BlackjackOcrHand Hand(string text, out bool multiple)
         {
             string input = text ?? "";
-            multiple = SplitPattern.IsMatch(input);
+            multiple = SplitPattern.IsMatch(input) || HandLabelPattern.Matches(input).Count > 1;
             MatchCollection matches = HandPattern.Matches(input);
             if (matches.Count != 1) { if (matches.Count > 1) multiple = true; return null; }
             Match match = matches[0];
@@ -174,6 +177,28 @@ namespace RMacro
             return new BlackjackOcrHand { Total = low, Soft = saysSoft ? (bool?)true : saysHard || low < 12 ? (bool?)false : null };
         }
         internal static bool HasHandLabel(string text) { return HandLabelPattern.IsMatch(text ?? ""); }
+        // Windows OCR can omit the last digit of a total. A lone 1–3 is not
+        // a valid player total, but is only a *possible prefix*: two other OCR
+        // views must independently agree before it can be recovered.
+        internal static string TruncatedHandPrefix(string text)
+        {
+            string input = text ?? "";
+            if (SplitPattern.IsMatch(input) || HandLabelPattern.Matches(input).Count != 1) return null;
+            MatchCollection matches = HandPattern.Matches(input);
+            if (matches.Count != 1) return null;
+            Match match = matches[0];
+            if ((match.Groups["who"].Success && !String.Equals(match.Groups["who"].Value, "ваша", StringComparison.OrdinalIgnoreCase)) ||
+                match.Groups["high"].Success) return null;
+            string prefix = match.Groups["low"].Value;
+            if (prefix != "1" && prefix != "2" && prefix != "3") return null;
+            string rest = input.Substring(match.Index + match.Length);
+            int lineEnd = rest.IndexOfAny(new char[] { '\r', '\n' });
+            if (lineEnd >= 0) rest = rest.Substring(0, lineEnd);
+            Match stake = Regex.Match(rest, @"ставк", Options);
+            if (stake.Success) rest = rest.Substring(0, stake.Index);
+            if (Regex.IsMatch(rest, @"[/|0-9]")) return null;
+            return prefix;
+        }
         internal static bool HasResult(string text) { return ResultPattern.IsMatch(text ?? ""); }
     }
 
@@ -274,13 +299,27 @@ namespace RMacro
 
                 bool multiple;
                 result.Hand = BlackjackOcrParser.Hand(bottomText, out multiple);
-                if (result.Hand == null && !multiple && !BlackjackOcrParser.HasHandLabel(bottomText))
+                string prefix = BlackjackOcrParser.TruncatedHandPrefix(bottomText);
+                if (result.Hand == null && !multiple && (!BlackjackOcrParser.HasHandLabel(bottomText) || prefix != null))
                 {
+                    // Never override a valid/conflicting or bust total. If the
+                    // wide scan missed the line, or saw just an impossible
+                    // 1–3 prefix, require the tight raw view AND a differently
+                    // processed full-width view to agree on total and softness.
+                    BlackjackOcrDocument focused = reader.Recognize(frame, BlackjackOcrLayout.HandFocus, 3, BlackjackOcrPreprocess.None);
                     BlackjackOcrDocument bright = reader.Recognize(frame, BlackjackOcrLayout.HandText, 2, BlackjackOcrPreprocess.BrightText);
-                    string text = bright == null ? "" : bright.Text ?? "";
-                    if (BlackjackOcrParser.HasResult(text))
+                    string focusedText = focused == null ? "" : focused.Text ?? "";
+                    string brightText = bright == null ? "" : bright.Text ?? "";
+                    if (BlackjackOcrParser.HasResult(focusedText + "\n" + brightText))
                     { result.Note = "Сейчас не ход игрока или раздача завершена."; return result; }
-                    result.Hand = BlackjackOcrParser.Hand(text, out multiple);
+                    bool focusedMultiple, brightMultiple;
+                    BlackjackOcrHand focusedHand = BlackjackOcrParser.Hand(focusedText, out focusedMultiple);
+                    BlackjackOcrHand brightHand = BlackjackOcrParser.Hand(brightText, out brightMultiple);
+                    multiple = focusedMultiple || brightMultiple;
+                    if (!multiple && focusedHand != null && brightHand != null && focusedHand.Total == brightHand.Total &&
+                        focusedHand.Soft == brightHand.Soft && (prefix == null ||
+                        focusedHand.Total.ToString(CultureInfo.InvariantCulture).StartsWith(prefix, StringComparison.Ordinal)))
+                        result.Hand = focusedHand;
                 }
                 result.MultipleHands = multiple;
                 result.Hit = Button(frame, bottom, "hit", BlackjackOcrLayout.Hit);
