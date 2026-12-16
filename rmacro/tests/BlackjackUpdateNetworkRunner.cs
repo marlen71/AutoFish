@@ -41,7 +41,7 @@ public static class BlackjackUpdateNetworkRunner
             if (!(bool)form.GetType().GetProperty("Visible").GetValue(form, null))
                 throw new InvalidOperationException("The candidate overlay did not open.");
             product.GetType().GetMethod("Revoke").Invoke(product, new object[] { "test revocation" });
-            Type app = Type.GetType("System.Windows.Forms.Application, System.Windows.Forms", true);
+            Type app = form.GetType().BaseType.Assembly.GetType("System.Windows.Forms.Application", true);
             MethodInfo doEvents = app.GetMethod("DoEvents", Type.EmptyTypes);
             for (int i = 0; i < 50 && !(bool)form.GetType().GetProperty("IsDisposed").GetValue(form, null); i++)
             { doEvents.Invoke(null, null); System.Threading.Thread.Sleep(10); }
