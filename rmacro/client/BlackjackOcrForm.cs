@@ -95,7 +95,7 @@ namespace RMacro
             answer = AddLabel("Подсказки пока нет.", 12, 242, 296, 64); answer.Name = "visionAdvice";
             answer.Font = new Font("Segoe UI", 14F, FontStyle.Bold); answer.ForeColor = Color.FromArgb(77, 163, 255);
             showHighlight = new CheckBox(); showHighlight.Name = "ocrHighlight"; showHighlight.Text = "Подсвечивать кнопку в игре";
-            showHighlight.SetBounds(12, 310, 296, 25); showHighlight.Checked = true; Controls.Add(showHighlight);
+            showHighlight.SetBounds(12, 310, 296, 25); Controls.Add(showHighlight);
             showHighlight.CheckedChanged += delegate { if (!showHighlight.Checked) HideHighlight(); };
             saveHistory = new CheckBox(); saveHistory.Name = "ocrHistory"; saveHistory.Text = "Локальный журнал";
             saveHistory.SetBounds(12, 338, 165, 26); Controls.Add(saveHistory);

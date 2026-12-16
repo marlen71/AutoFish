@@ -349,9 +349,10 @@ internal static class BlackjackOcrRunner
             CheckBox history = (CheckBox)form.Controls.Find("ocrHistory", false)[0];
             Label answer = (Label)form.Controls.Find("visionAdvice", false)[0];
             Label status = (Label)form.Controls.Find("ocrStatus", false)[0];
-            Check(!watching.Checked && !noSplit.Checked && !history.Checked, "capture, no-split confirmation and history are opt-in");
+            Check(!watching.Checked && !noSplit.Checked && !history.Checked && !highlight.Checked,
+                "capture, no-split confirmation, highlight and history are opt-in");
             Check(form.Controls.Find("visionManual", false).Length == 1, "manual fallback remains available");
-            history.Checked = true;
+            history.Checked = true; highlight.Checked = true;
             capture.Enabled = true; watching.Checked = true; noSplit.Checked = true;
             PumpUntil(delegate { return answer.Text == "ХВАТИТ"; }, 15000, "two stable OCR observations produce an advisory stand");
             Check(highlight.Checked && form.OwnedForms.Length == 1 && form.OwnedForms[0].Visible, "a stable advice shows the highlight");
