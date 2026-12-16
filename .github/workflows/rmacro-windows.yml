@@ -368,7 +368,17 @@ jobs:
           $assets = Join-Path $env:RUNNER_TEMP 'rmacro-release-assets'
           & gh release upload $tag (Join-Path $assets 'BlackjackProduct.dll') (Join-Path $assets 'SHA256SUMS-blackjack.txt') --repo $env:GITHUB_REPOSITORY --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Could not upload BlackJack Helper assets.' }
-          Write-Output "::notice title=BlackJack product release::Uploaded $tag from $env:GITHUB_REF_NAME."
+          # Verify the actual draft assets, not just the files before upload.
+          $download = Join-Path $env:RUNNER_TEMP 'blackjack-product-release-download'
+          New-Item -ItemType Directory -Path $download -Force | Out-Null
+          & gh release download $tag --repo $env:GITHUB_REPOSITORY --pattern 'BlackjackProduct.dll' --pattern 'SHA256SUMS-blackjack.txt' --dir $download
+          if ($LASTEXITCODE -ne 0) { throw 'Could not re-download the BlackJack draft assets.' }
+          foreach ($name in @('BlackjackProduct.dll', 'SHA256SUMS-blackjack.txt')) {
+            if ((Get-FileHash (Join-Path $assets $name) -Algorithm SHA256).Hash -ne (Get-FileHash (Join-Path $download $name) -Algorithm SHA256).Hash) { throw "Uploaded BlackJack asset $name differs from the tested file." }
+          }
+          $hash = (Get-FileHash (Join-Path $download 'BlackjackProduct.dll') -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-Content (Join-Path $download 'SHA256SUMS-blackjack.txt') -Raw).Trim() -ne "$hash  BlackjackProduct.dll") { throw 'BlackJack checksum file does not match the downloaded DLL.' }
+          Write-Output "::notice title=Verified BlackJack product draft::Uploaded and re-downloaded $tag from $env:GITHUB_REF_NAME; DLL SHA-256 $hash."
 
       - name: Upload the server ACL hotfix only to its matching draft
         if: github.event_name == 'push'
