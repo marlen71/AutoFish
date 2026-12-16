@@ -85,8 +85,8 @@ public static class BlackjackUpdateNetworkRunner
             byte[] bytes = (byte[])selectionType.GetField("AssemblyBytes").GetValue(selection);
             Assembly validated = (Assembly)selectionType.GetField("ValidatedAssembly").GetValue(selection);
             bool pending = (bool)selectionType.GetProperty("HasPendingInstallation").GetValue(selection, null);
-            if (selected.CompareTo(new Version(0, 3, 0)) < 0 || bytes == null || validated == null || !pending)
-                throw new InvalidOperationException("The published loader did not stage a newer verified Blackjack module.");
+            if (selected.CompareTo(new Version(0, 4, 0)) < 0 || bytes == null || validated == null || !pending)
+                throw new InvalidOperationException("The published loader did not stage verified Blackjack 0.4.0 or newer.");
             Version identity = validated.GetName().Version;
             if (validated.GetName().Name != "BlackjackProduct" || identity.Major != selected.Major ||
                 identity.Minor != selected.Minor || identity.Build != selected.Build)
