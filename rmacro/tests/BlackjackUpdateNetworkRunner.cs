@@ -12,6 +12,64 @@ public static class BlackjackUpdateNetworkRunner
         if (method == null) throw new InvalidOperationException("Missing method " + name);
         return method;
     }
+    // Before a draft becomes public, use the *published* loader's own
+    // reflection contract against the newly built DLL, without installing it.
+    public static int RunCandidate(string loader, string root, string candidate)
+    {
+        object form = null, product = null;
+        try
+        {
+            Directory.CreateDirectory(root);
+            Assembly legacy = Assembly.LoadFrom(loader);
+            byte[] bytes = File.ReadAllBytes(candidate);
+            Version identity = AssemblyName.GetAssemblyName(candidate).Version;
+            Version version = new Version(identity.Major, identity.Minor, identity.Build);
+            Type window = legacy.GetType("RMacro.ProductWindow", true);
+            Assembly validated = (Assembly)StaticMethod(window, "ValidateBlackjackModule").Invoke(null, new object[] { bytes, version });
+            Type selectionType = legacy.GetType("RMacro.ProductSelection", true);
+            object selection = Activator.CreateInstance(selectionType, true);
+            selectionType.GetField("Version").SetValue(selection, version);
+            selectionType.GetField("AssemblyBytes").SetValue(selection, bytes);
+            selectionType.GetField("ValidatedAssembly").SetValue(selection, validated);
+            product = StaticMethod(window, "CreateBlackjack").Invoke(null, new object[] {
+                selection, Path.Combine(root, "Runtime"), root, (Func<bool>)delegate { return true; } });
+            form = product.GetType().GetField("Form").GetValue(product);
+            if (form == null || form.GetType().Name != "BlackjackOcrForm" ||
+                form.GetType().GetProperty("FormBorderStyle").GetValue(form, null).ToString() != "None")
+                throw new InvalidOperationException("The candidate did not create the expected overlay through the published loader.");
+            form.GetType().GetMethod("Show", Type.EmptyTypes).Invoke(form, null);
+            if (!(bool)form.GetType().GetProperty("Visible").GetValue(form, null))
+                throw new InvalidOperationException("The candidate overlay did not open.");
+            product.GetType().GetMethod("Revoke").Invoke(product, new object[] { "test revocation" });
+            Type app = Type.GetType("System.Windows.Forms.Application, System.Windows.Forms", true);
+            MethodInfo doEvents = app.GetMethod("DoEvents", Type.EmptyTypes);
+            for (int i = 0; i < 50 && !(bool)form.GetType().GetProperty("IsDisposed").GetValue(form, null); i++)
+            { doEvents.Invoke(null, null); System.Threading.Thread.Sleep(10); }
+            if (!(bool)form.GetType().GetProperty("IsDisposed").GetValue(form, null) ||
+                !(bool)product.GetType().GetMethod("Finish").Invoke(product, null))
+                throw new InvalidOperationException("The candidate did not close and drain after the published loader revoked access.");
+            if (File.Exists(Path.Combine(root, "Products", "blackjack", "installed.txt")) ||
+                Directory.Exists(Path.Combine(root, "Products", "rmfish")))
+                throw new InvalidOperationException("Candidate test modified an installed pointer or RMFish profile.");
+            Console.WriteLine("::notice title=BlackJack candidate and legacy loader::PASS: published Eternal Core 1.5.0 validated, opened and revoked candidate " +
+                version.ToString(3) + " in an isolated profile; no game was tested.");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Exception detail = ex;
+            while (detail is TargetInvocationException && detail.InnerException != null) detail = detail.InnerException;
+            string text = detail.ToString().Replace("%", "%25").Replace("\r", "%0D").Replace("\n", "%0A");
+            if (text.Length > 5000) text = text.Substring(0, 5000);
+            Console.WriteLine("::error title=BlackJack candidate and legacy loader::" + text);
+            return 1;
+        }
+        finally
+        {
+            if (form is IDisposable) try { ((IDisposable)form).Dispose(); } catch (Exception) { }
+            try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
+        }
+    }
     public static int Run(string loader, string root)
     {
         object form = null, product = null;

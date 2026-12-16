@@ -95,6 +95,17 @@ jobs:
           RMACRO_UI_SCREENSHOTS: ${{ runner.temp }}/rmacro-screenshots
         run: .\rmacro\tests\Run-BlackjackOcr.ps1
 
+      - name: Capture synthetic overlay preview for review
+        shell: powershell
+        run: |
+          $file = Join-Path $env:RUNNER_TEMP 'rmacro-screenshots\blackjack-overlay.png'
+          $data = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file))
+          for ($i = 0; $i -lt $data.Length; $i += 2400) {
+            $chunk = $data.Substring($i, [Math]::Min(2400, $data.Length - $i))
+            $index = ('{0:D3}' -f [int]($i / 2400))
+            Write-Output "::notice title=Overlay preview ${index}::$chunk"
+          }
+
       - name: Test trusted loader update selection
         shell: powershell
         run: .\rmacro\tests\Run-UpdatePolicy.ps1
@@ -143,10 +154,10 @@ jobs:
         shell: powershell
         run: .\rmacro\tests\Smoke-UpdateNetwork.ps1
 
-      - name: Test published BlackJack update using the real 1.5.0 loader
+      - name: Test published and candidate BlackJack modules using the real 1.5.0 loader
         timeout-minutes: 3
         shell: powershell
-        run: .\rmacro\tests\Smoke-BlackjackUpdateNetwork.ps1
+        run: .\rmacro\tests\Smoke-BlackjackUpdateNetwork.ps1 -CandidateSource 'dist\BlackjackProduct.dll'
 
       - name: Test the private HTTPS gateway and pinned CA on Windows
         timeout-minutes: 10

@@ -249,6 +249,13 @@ namespace RMacro
             options.Text = expanded ? "−" : "···";
             int padding = Math.Max(3, status.Height / 14);
             ClientSize = new Size(ClientSize.Width, (expanded ? Math.Max(saveHistory.Bottom, top.Bottom) : status.Bottom) + padding);
+            // The default placement is near the bottom edge; keep the newly
+            // expanded options visible instead of putting them below the taskbar.
+            if (expanded && IsHandleCreated && Visible)
+            {
+                Rectangle area = Screen.FromControl(this).WorkingArea;
+                if (Bottom > area.Bottom) Location = new Point(Left, Math.Max(area.Top, Top - (Bottom - area.Bottom)));
+            }
         }
         private Label AddLabel(string text, int x, int y, int width, int height)
         { Label c = new Label(); c.Text = text; c.SetBounds(x, y, width, height); Controls.Add(c); return c; }

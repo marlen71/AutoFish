@@ -1,11 +1,17 @@
-﻿param([string]$LoaderSource = '')
+﻿param([string]$LoaderSource = '', [string]$CandidateSource = '')
 $ErrorActionPreference = 'Stop'
 if ($LoaderSource) {
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
     Add-Type -LiteralPath (Join-Path $PSScriptRoot 'BlackjackUpdateNetworkRunner.cs')
     $profile = Join-Path ([IO.Path]::GetTempPath()) ('blackjack-live-profile-' + [Guid]::NewGuid().ToString('N'))
-    exit ([BlackjackUpdateNetworkRunner]::Run($LoaderSource, $profile))
+    $result = [BlackjackUpdateNetworkRunner]::Run($LoaderSource, $profile)
+    if ($result -ne 0) { exit $result }
+    if ($CandidateSource) {
+        $candidateProfile = Join-Path ([IO.Path]::GetTempPath()) ('blackjack-candidate-profile-' + [Guid]::NewGuid().ToString('N'))
+        exit ([BlackjackUpdateNetworkRunner]::RunCandidate($LoaderSource, $candidateProfile, $CandidateSource))
+    }
+    exit 0
 }
 $directory = Join-Path ([IO.Path]::GetTempPath()) ('blackjack-legacy-loader-' + [Guid]::NewGuid().ToString('N'))
 try {
@@ -20,7 +26,9 @@ try {
     }
     # A new process avoids assembly unification with the current build and
     # releases the published EXE file before the temporary directory is removed.
-    & (Join-Path $PSHOME 'powershell.exe') -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -LoaderSource $loader
+    $arguments = @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-LoaderSource', $loader)
+    if ($CandidateSource) { $arguments += @('-CandidateSource', (Resolve-Path -LiteralPath $CandidateSource).Path) }
+    & (Join-Path $PSHOME 'powershell.exe') @arguments
     if ($LASTEXITCODE -ne 0) { throw "BlackJack live product update failed: $LASTEXITCODE" }
 }
 finally {

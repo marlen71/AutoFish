@@ -443,6 +443,7 @@ internal static class BlackjackOcrRunner
             int compactHeight = form.Height;
             OverlayClick(settings);
             Check(form.Height > compactHeight && history.Visible && highlight.Visible, "options expand inside the overlay");
+            Check(form.Bottom <= Screen.FromControl(form).WorkingArea.Bottom, "expanded options stay above the taskbar");
             OverlayClick(settings);
             Check(form.Height == compactHeight && !history.Visible, "options collapse back to compact mode");
             if (focused) Check(GetForegroundWindow() == game.Handle, "operating overlay settings preserves foreground");
