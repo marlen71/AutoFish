@@ -432,6 +432,15 @@ internal static class BlackjackOcrRunner
                     BlackjackOcrDocument bottom = ocr.Recognize(frame, BlackjackOcrLayout.HandText, 2, BlackjackOcrPreprocess.None);
                     Console.WriteLine("Masked top OCR: " + top.Text.Replace('\n', '|'));
                     Console.WriteLine("Masked bottom OCR: " + bottom.Text.Replace('\n', '|'));
+                    BlackjackOcrDocument light = ocr.Recognize(frame, BlackjackOcrLayout.HandText, 2, BlackjackOcrPreprocess.BrightText);
+                    Console.WriteLine("Masked bright bottom OCR: " + light.Text.Replace('\n', '|'));
+                    foreach (Rectangle area in new Rectangle[] { new Rectangle(780, 760, 364, 320),
+                        new Rectangle(850, 760, 220, 90), new Rectangle(850, 870, 220, 90) })
+                    foreach (BlackjackOcrPreprocess mode in new BlackjackOcrPreprocess[] { BlackjackOcrPreprocess.None, BlackjackOcrPreprocess.BrightText })
+                    {
+                        BlackjackOcrDocument focused = ocr.Recognize(frame, area, 3, mode);
+                        Console.WriteLine("Masked focused OCR " + area + " " + mode + ": " + focused.Text.Replace('\n', '|'));
+                    }
                 }
                 Check(turn.Dealer == "10" && turn.Hand != null && turn.Hand.Total == 13,
                     "Russian Windows OCR reads the masked active screenshot totals");
