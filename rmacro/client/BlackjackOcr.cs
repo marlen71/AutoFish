@@ -327,9 +327,12 @@ namespace RMacro
                 result.Double = Button(frame, bottom, "double", BlackjackOcrLayout.Double);
                 result.Split = Button(frame, bottom, "split", BlackjackOcrLayout.Split);
                 result.Note = multiple ? "Возможен Split: используйте ручной ввод." :
-                    result.Dealer == null || result.Hand == null ? "Не удалось однозначно прочитать дилера или сумму руки." :
-                    !result.IsPlayerTurn ? "Кнопки хода не подтверждены." :
-                    !result.Double.HasValue || !result.Split.HasValue ? "Состояние кнопок неясно — проверьте вручную." :
+                    result.Dealer == null && result.Hand == null ? "Не прочитаны дилер и сумма руки. Сверьте стол." :
+                    result.Dealer == null ? "Не прочитана строка дилера. Сверьте стол." :
+                    result.Hand == null ? "Не прочитана сумма руки. Сверьте стол." :
+                    !result.Hit.HasValue || !result.Stand.HasValue ? "Не распознаны кнопки «Ещё» или «Хватит»." :
+                    !result.IsPlayerTurn ? "Кнопки хода не активны." :
+                    !result.Double.HasValue || !result.Split.HasValue ? "Неясны удвоение или разделение. Сверьте стол." :
                     result.Split.Value ? "Возможно разделение: используйте ручной ввод." :
                     "Данные OCR предварительные; сверяйте их со столом.";
                 return result;

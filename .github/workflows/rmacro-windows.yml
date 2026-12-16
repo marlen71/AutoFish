@@ -90,6 +90,8 @@ jobs:
       - name: Test BlackJack Windows OCR, safety gates and manual fallback
         timeout-minutes: 4
         shell: powershell
+        env:
+          BLACKJACK_TEST_MOUSE: '1'
         run: .\rmacro\tests\Run-BlackjackOcr.ps1
 
       - name: Test trusted loader update selection

@@ -45,9 +45,65 @@ namespace RMacro
         }
     }
 
+    // Standard Win32 buttons may try to focus themselves on mouse-down even
+    // in a non-activating form. Handle only our own controls' mouse messages:
+    // never forward a click to the game, synthesize input, or install a hook.
+    internal static class BlackjackOverlayPointer
+    {
+        private const int MouseActivate = 0x0021, LeftDown = 0x0201, LeftUp = 0x0202;
+        private const int LeftDoubleClick = 0x0203, CancelMode = 0x001F, CaptureChanged = 0x0215;
+        internal static bool Handle(Control control, ref Message message, ref bool pressed, out bool click)
+        {
+            click = false;
+            if (message.Msg == MouseActivate)
+            { message.Result = (IntPtr)3; return true; } // MA_NOACTIVATE: deliver the click
+            if (message.Msg == LeftDown || message.Msg == LeftDoubleClick)
+            {
+                pressed = control.Enabled; if (pressed) control.Capture = true;
+                message.Result = IntPtr.Zero; return true;
+            }
+            if (message.Msg == LeftUp)
+            {
+                long coordinates = message.LParam.ToInt64();
+                Point point = new Point(unchecked((short)(coordinates & 0xffff)), unchecked((short)((coordinates >> 16) & 0xffff)));
+                click = pressed && control.Enabled && control.ClientRectangle.Contains(point);
+                pressed = false; if (control.Capture) control.Capture = false;
+                message.Result = IntPtr.Zero; return true;
+            }
+            if (message.Msg == CancelMode || message.Msg == CaptureChanged) pressed = false;
+            return false;
+        }
+    }
+    internal sealed class BlackjackOverlayCheckBox : CheckBox
+    {
+        private bool pressed;
+        internal BlackjackOverlayCheckBox()
+        { AutoCheck = false; TabStop = false; SetStyle(ControlStyles.Selectable, false); }
+        protected override void WndProc(ref Message message)
+        {
+            bool click;
+            if (BlackjackOverlayPointer.Handle(this, ref message, ref pressed, out click))
+            { if (click) { Checked = !Checked; OnClick(EventArgs.Empty); } return; }
+            base.WndProc(ref message);
+        }
+    }
+    internal sealed class BlackjackOverlayButton : Button
+    {
+        private bool pressed;
+        internal BlackjackOverlayButton() { TabStop = false; SetStyle(ControlStyles.Selectable, false); }
+        protected override void WndProc(ref Message message)
+        {
+            bool click;
+            if (BlackjackOverlayPointer.Handle(this, ref message, ref pressed, out click))
+            { if (click) OnClick(EventArgs.Empty); return; }
+            base.WndProc(ref message);
+        }
+    }
+
     internal sealed class BlackjackOcrForm : Form
     {
         private const int MaxFrameAgeMs = 1500, ScanIntervalMs = 600;
+        private const int CompactHeight = 254;
         private readonly Func<bool> authorized;
         private readonly IBlackjackCaptureSource capture;
         private readonly BlackjackOcrTableReader reader;
@@ -55,7 +111,8 @@ namespace RMacro
         private readonly BlackjackOcrConfirmation confirmation = new BlackjackOcrConfirmation();
         private readonly ManualResetEvent drained = new ManualResetEvent(true);
         private readonly System.Windows.Forms.Timer timer;
-        private readonly CheckBox watching, noSplit, showHighlight, saveHistory, sound;
+        private readonly CheckBox watching, noSplit, showHighlight, saveHistory, sound, top;
+        private readonly Button options;
         private readonly Label status, visibleHand, visibleButtons, answer;
         private readonly BlackjackOcrHighlight highlight;
         private readonly string historyPath, session;
@@ -64,6 +121,9 @@ namespace RMacro
         private bool hadGameFocus, pausedByMinimize;
         private string lastLoggedKey, lastAnnouncedKey;
         private BlackjackForm manualForm;
+        private BlackjackOcrObservation currentObservation;
+        private Point dragPointer, dragOrigin;
+        private bool dragging, optionsExpanded;
 
         internal BlackjackOcrForm(string settingsRoot, Func<bool> authorized)
             : this(settingsRoot, authorized, new WindowsBlackjackCaptureSource(), new WindowsBlackjackOcrTextReader()) { }
@@ -78,43 +138,117 @@ namespace RMacro
             historyPath = Path.Combine(settingsRoot, "BlackjackHelper", "blackjack_log.csv");
             session = DateTime.Now.ToString("yyyyMMdd-HHmmss");
             Text = "BlackJack Helper · OCR"; Name = "blackjackOcrForm";
-            StartPosition = FormStartPosition.Manual; ClientSize = new Size(320, 474);
-            MinimumSize = new Size(336, 513); BackColor = Color.FromArgb(20, 22, 26); ForeColor = Color.White;
+            StartPosition = FormStartPosition.Manual; FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false; ClientSize = new Size(296, CompactHeight);
+            BackColor = Color.FromArgb(20, 23, 30); ForeColor = Color.FromArgb(235, 239, 245);
             Font = new Font("Segoe UI", 9F); TopMost = true; AutoScaleMode = AutoScaleMode.Font;
-            Label title = AddLabel("BLACKJACK · СОВЕТНИК OCR", 12, 9, 296, 24);
-            title.Font = new Font(Font, FontStyle.Bold);
-            watching = new CheckBox(); watching.Name = "visionWatching"; watching.Text = "Включить просмотр GTA5";
-            watching.SetBounds(12, 36, 295, 26); Controls.Add(watching); watching.CheckedChanged += WatchingChanged;
-            status = AddLabel("Просмотр выключен.", 12, 65, 296, 41); status.Name = "ocrStatus";
-            visibleHand = AddLabel("Дилер: —\nВаша рука: —", 12, 108, 296, 43); visibleHand.Name = "ocrHand";
-            visibleButtons = AddLabel("Ещё/хватит: —; ×2: —; Split: —", 12, 153, 296, 42); visibleButtons.Name = "ocrButtons";
-            noSplit = new CheckBox(); noSplit.Name = "visionNoSplit";
-            noSplit.Text = "Я проверил: это не рука после разделения";
-            noSplit.SetBounds(12, 197, 296, 42); Controls.Add(noSplit);
-            noSplit.CheckedChanged += delegate { confirmation.Reset(); advisor.Reset(); HideHighlight(); answer.Text = "Ожидание нового кадра."; };
-            answer = AddLabel("Подсказки пока нет.", 12, 242, 296, 64); answer.Name = "visionAdvice";
-            answer.Font = new Font("Segoe UI", 14F, FontStyle.Bold); answer.ForeColor = Color.FromArgb(77, 163, 255);
-            showHighlight = new CheckBox(); showHighlight.Name = "ocrHighlight"; showHighlight.Text = "Подсвечивать кнопку в игре";
-            showHighlight.SetBounds(12, 310, 296, 25); Controls.Add(showHighlight);
+            Opacity = 0.94;
+
+            Label title = AddLabel("BLACKJACK  ·  OCR", 10, 5, 194, 23);
+            title.Name = "overlayTitle"; title.Font = new Font(Font, FontStyle.Bold);
+            title.ForeColor = Color.FromArgb(104, 198, 255); title.Cursor = Cursors.SizeAll;
+            title.MouseDown += StartDrag; title.MouseMove += MoveDrag; title.MouseUp += EndDrag;
+            options = AddButton("···", 215, 3, 32, 25); options.Name = "overlayOptions";
+            options.Click += delegate { SetOptions(!optionsExpanded); };
+            Button close = AddButton("×", 252, 3, 32, 25); close.Name = "overlayClose";
+            close.Click += delegate { Close(); };
+
+            watching = AddCheckBox("Просмотр GTA5", 10, 32, 164, 25); watching.Name = "visionWatching";
+            watching.CheckedChanged += WatchingChanged;
+            Button manual = AddButton("Ручной ввод", 178, 32, 106, 25); manual.Name = "visionManual";
+            manual.Click += Manual;
+            visibleHand = AddLabel("Дилер: —\nВаша рука: —", 10, 62, 274, 39); visibleHand.Name = "ocrHand";
+            visibleButtons = AddLabel("Ещё: —; хватит: —\n×2: —; Split: —", 10, 102, 274, 39); visibleButtons.Name = "ocrButtons";
+            noSplit = AddCheckBox("Проверил: рука не после Split", 10, 142, 274, 25);
+            noSplit.Name = "visionNoSplit"; noSplit.Enabled = false; noSplit.CheckedChanged += ConfirmChanged;
+            answer = AddLabel("Подсказки пока нет.", 10, 171, 274, 34); answer.Name = "visionAdvice";
+            answer.Font = new Font("Segoe UI", 12F, FontStyle.Bold); answer.ForeColor = Color.FromArgb(77, 163, 255);
+            status = AddLabel("Просмотр выключен.", 10, 207, 274, 44); status.Name = "ocrStatus";
+            status.Font = new Font("Segoe UI", 8.5F); status.ForeColor = Color.FromArgb(174, 188, 204);
+            status.AutoEllipsis = true;
+
+            showHighlight = AddCheckBox("Рамка на кнопке", 10, 257, 170, 24); showHighlight.Name = "ocrHighlight";
             showHighlight.CheckedChanged += delegate { if (!showHighlight.Checked) HideHighlight(); };
-            saveHistory = new CheckBox(); saveHistory.Name = "ocrHistory"; saveHistory.Text = "Локальный журнал";
-            saveHistory.SetBounds(12, 338, 165, 26); Controls.Add(saveHistory);
-            sound = new CheckBox(); sound.Name = "ocrSound"; sound.Text = "Звук";
-            sound.SetBounds(188, 338, 110, 26); Controls.Add(sound);
-            Button manual = new Button(); manual.Name = "visionManual"; manual.Text = "Ручной ввод";
-            manual.ForeColor = Color.Black; manual.SetBounds(12, 373, 145, 32); manual.Click += Manual; Controls.Add(manual);
-            CheckBox top = new CheckBox(); top.Text = "Поверх окон"; top.Checked = true; top.SetBounds(171, 377, 130, 25); Controls.Add(top);
-            top.CheckedChanged += delegate { TopMost = top.Checked; };
-            AddLabel("Сверяйте сумму, дилера и кнопки.\n4–8 колод, S17; Split — вручную.\nПодсказки не гарантируют выигрыш.", 12, 416, 296, 52);
+            sound = AddCheckBox("Звук", 190, 257, 94, 24); sound.Name = "ocrSound";
+            saveHistory = AddCheckBox("Локальный журнал", 10, 283, 170, 24); saveHistory.Name = "ocrHistory";
+            top = AddCheckBox("Поверх", 190, 283, 94, 24); top.Name = "overlayTop";
+            top.Checked = true; top.CheckedChanged += delegate { TopMost = top.Checked; };
+            SetOptions(false);
+
             highlight = new BlackjackOcrHighlight(); AddOwnedForm(highlight);
             timer = new System.Windows.Forms.Timer(); timer.Interval = 200; timer.Tick += Tick;
             Shown += delegate
             {
-                Rectangle area = Screen.FromControl(this).WorkingArea;
-                Location = new Point(area.Left + 8, Math.Max(area.Top + 8, area.Bottom - Height - 8));
+                Screen screen = Screen.FromControl(this);
+                Location = DefaultLocation(screen.Bounds, screen.WorkingArea, Size);
                 timer.Start();
             };
             FormClosing += delegate { StopLive(); if (!highlight.IsDisposed) highlight.Close(); };
+        }
+        protected override bool ShowWithoutActivation { get { return true; } }
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams p = base.CreateParams;
+                p.ExStyle |= 0x00000080 | 0x08000000; // tool window, do not activate on clicks
+                return p;
+            }
+        }
+        protected override void WndProc(ref Message message)
+        {
+            if (message.Msg == 0x0021) { message.Result = (IntPtr)3; return; } // MA_NOACTIVATE
+            base.WndProc(ref message);
+        }
+        internal static Point DefaultLocation(Rectangle screen, Rectangle working, Size size)
+        {
+            int left = working.Left + 8, right = Math.Max(working.Left, working.Right - size.Width - 8);
+            int topEdge = working.Top + 8, bottom = Math.Max(working.Top, working.Bottom - size.Height - 8);
+            Point[] candidates = new Point[] { new Point(left, bottom), new Point(left, topEdge),
+                new Point(right, bottom), new Point(right, topEdge) };
+            foreach (Point point in candidates)
+            {
+                Rectangle candidate = new Rectangle(point, size);
+                if (working.Contains(candidate) && !BlackjackCapture.OverlapsImportantArea(screen, candidate)) return point;
+            }
+            // Still allow the user to drag it aside; the capture gate refuses an
+            // overlapping location, even when the entire game fills the monitor.
+            return candidates[1];
+        }
+        private void StartDrag(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            dragging = true; dragPointer = Cursor.Position; dragOrigin = Location; ((Control)sender).Capture = true;
+        }
+        private void MoveDrag(object sender, MouseEventArgs e)
+        {
+            if (!dragging) return;
+            Point now = Cursor.Position;
+            Location = new Point(dragOrigin.X + now.X - dragPointer.X, dragOrigin.Y + now.Y - dragPointer.Y);
+        }
+        private void EndDrag(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            dragging = false; ((Control)sender).Capture = false;
+        }
+        private Button AddButton(string text, int x, int y, int width, int height)
+        {
+            Button c = new BlackjackOverlayButton(); c.Text = text; c.SetBounds(x, y, width, height);
+            c.FlatStyle = FlatStyle.Flat; c.FlatAppearance.BorderColor = Color.FromArgb(62, 74, 92);
+            c.BackColor = Color.FromArgb(36, 43, 55); c.ForeColor = ForeColor; Controls.Add(c); return c;
+        }
+        private CheckBox AddCheckBox(string text, int x, int y, int width, int height)
+        {
+            CheckBox c = new BlackjackOverlayCheckBox(); c.Text = text; c.SetBounds(x, y, width, height);
+            c.ForeColor = ForeColor; Controls.Add(c); return c;
+        }
+        private void SetOptions(bool expanded)
+        {
+            optionsExpanded = expanded;
+            showHighlight.Visible = saveHistory.Visible = sound.Visible = top.Visible = expanded;
+            options.Text = expanded ? "−" : "···";
+            int padding = Math.Max(3, status.Height / 14);
+            ClientSize = new Size(ClientSize.Width, (expanded ? Math.Max(saveHistory.Bottom, top.Bottom) : status.Bottom) + padding);
         }
         private Label AddLabel(string text, int x, int y, int width, int height)
         { Label c = new Label(); c.Text = text; c.SetBounds(x, y, width, height); Controls.Add(c); return c; }
@@ -131,9 +265,28 @@ namespace RMacro
         }
         private void ClearLive(string reason)
         {
+            currentObservation = null; noSplit.Checked = false; noSplit.Enabled = false;
             confirmation.Reset(); advisor.Reset(); lastFrameStart = 0; lastLoggedKey = null; lastAnnouncedKey = null;
             HideHighlight(); status.Text = reason; visibleHand.Text = "Дилер: —\nВаша рука: —";
-            visibleButtons.Text = "Ещё/хватит: —; ×2: —; Split: —"; answer.Text = "Подсказки пока нет.";
+            visibleButtons.Text = "Ещё: —; хватит: —\n×2: —; Split: —"; answer.Text = "Подсказки пока нет.";
+        }
+        private void ConfirmChanged(object sender, EventArgs args)
+        {
+            // Bind the user's confirmation to the frame they actually saw,
+            // not to a different frame that happens to arrive after the click.
+            Interlocked.Increment(ref generation); confirmation.Reset(); advisor.Reset(); HideHighlight();
+            if (noSplit.Checked)
+            {
+                string reason;
+                if (!watching.Checked || currentObservation == null || lastFrameStart == 0 ||
+                    MillisecondsSince(lastFrameStart) > MaxFrameAgeMs || !HasAccess() ||
+                    !capture.Ready(Bounds, out reason) || !confirmation.Accept(currentObservation))
+                {
+                    noSplit.Checked = false; status.Text = "Нет свежих данных. Сначала проверьте стол."; return;
+                }
+                answer.Text = "Ожидание новых кадров";
+            }
+            else answer.Text = "Подсказки пока нет.";
         }
         protected override void OnActivated(EventArgs e)
         {
@@ -238,12 +391,13 @@ namespace RMacro
             }
             if (observation == null)
             { noSplit.Checked = false; ClearLive(reason); return; }
-            lastFrameStart = started;
+            lastFrameStart = started; currentObservation = observation;
             visibleHand.Text = "Дилер: " + (observation.Dealer ?? "?") + "\nВаша рука: " + HandText(observation.Hand);
             visibleButtons.Text = "Ещё: " + State(observation.Hit) + "; хватит: " + State(observation.Stand) +
                 "\n×2: " + State(observation.Double) + "; Split: " + State(observation.Split);
             status.Text = observation.Note;
-            if (observation.Signature == null || observation.Split != false) noSplit.Checked = false;
+            noSplit.Enabled = observation.Signature != null && observation.Split == false;
+            if (!noSplit.Enabled) noSplit.Checked = false;
             if (noSplit.Checked && !confirmation.Accept(observation))
             {
                 noSplit.Checked = false;

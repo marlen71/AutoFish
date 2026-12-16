@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using RMacro;
@@ -194,6 +195,14 @@ internal static class BlackjackOcrRunner
         Check(BlackjackCapture.OverlapsImportantArea(new Rectangle(0, 0, 1920, 1080), new Rectangle(1100, 50, 100, 60)), "helper covering dealer OCR is blocked");
         Check(BlackjackCapture.OverlapsImportantArea(new Rectangle(0, 0, 1920, 1080), new Rectangle(1300, 850, 100, 60)), "helper covering hand OCR is blocked");
         Check(!BlackjackCapture.OverlapsImportantArea(new Rectangle(0, 0, 1920, 1080), new Rectangle(10, 600, 300, 400)), "helper beside OCR is permitted");
+        foreach (Size overlay in new Size[] { new Size(296, 254), new Size(444, 381) })
+        {
+            Rectangle screen = new Rectangle(-1280, 0, 1280, 720), work = new Rectangle(-1280, 0, 1280, 680);
+            Point location = BlackjackOcrForm.DefaultLocation(screen, work, overlay);
+            Rectangle placed = new Rectangle(location, overlay);
+            Check(work.Contains(placed) && !BlackjackCapture.OverlapsImportantArea(screen, placed),
+                "default overlay position avoids OCR at 1280x720, including larger DPI and negative monitors");
+        }
         FakeTextReader text = new FakeTextReader(); BlackjackOcrTableReader reader = new BlackjackOcrTableReader(text);
         using (Bitmap frame = Frame(false))
         {
@@ -265,7 +274,14 @@ internal static class BlackjackOcrRunner
             Check(!Advice(reader.Read(frame), out move), "settlement blocks even spurious action labels");
 
             text.Dealer = "00:06"; text.BrightDealer = ""; text.Hand = "Ваша рука: 13";
-            Check(reader.Read(frame).Dealer == null, "a countdown is never used as an unlabelled dealer card");
+            BlackjackOcrObservation missingDealer = reader.Read(frame);
+            Check(missingDealer.Dealer == null, "a countdown is never used as an unlabelled dealer card");
+            Check(missingDealer.Note.Contains("дилера"), "status identifies the missing dealer specifically");
+            text.Dealer = "Рука дилера: 10"; text.Hand = "noise"; text.BrightHand = ""; text.FocusedHand = "";
+            BlackjackOcrObservation missingHand = reader.Read(frame);
+            Check(missingHand.Hand == null && missingHand.Note.Contains("сумма руки"), "status identifies the missing player total");
+            text.Dealer = "noise";
+            Check(reader.Read(frame).Note.Contains("дилер и сумма"), "status distinguishes two missing values");
         }
     }
     private static void MaskedFixturePixelTests(string fixtureDir)
@@ -336,25 +352,85 @@ internal static class BlackjackOcrRunner
             border.Hide(); Check(!border.Visible, "highlight can be removed immediately");
         }
     }
+    [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
+    private static void OverlayClick(Control control)
+    {
+        Check(SendMessage(control.Handle, 0x0021, IntPtr.Zero, IntPtr.Zero) == (IntPtr)3,
+            control.Name + " requests delivery without activation");
+        IntPtr inside = (IntPtr)((Math.Max(1, control.Height / 2) << 16) | 8);
+        SendMessage(control.Handle, 0x0201, (IntPtr)1, inside);
+        SendMessage(control.Handle, 0x0202, IntPtr.Zero, inside);
+        Application.DoEvents();
+    }
+    private static bool PhysicalOverlayClick(Control control, Form game)
+    {
+        // Optional real desktop interaction on the CI runner only. The
+        // foreground window is our own dummy form, and the click is sent only
+        // if the exact control HWND is under the pointer. No GTA input exists.
+        if (Environment.GetEnvironmentVariable("BLACKJACK_TEST_MOUSE") != "1") return false;
+        if (GetForegroundWindow() != game.Handle) throw new Exception("The dummy game is not foreground for the mouse test.");
+        Point original = Cursor.Position, point = control.PointToScreen(new Point(8, control.Height / 2));
+        try
+        {
+            if (!SetCursorPos(point.X, point.Y) || WindowFromPoint(point) != control.Handle || GetForegroundWindow() != game.Handle)
+                throw new Exception("The mouse test could not target the overlay control safely.");
+            mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+            Application.DoEvents();
+            Check(GetForegroundWindow() == game.Handle, control.Name + " real click leaves the dummy game foreground");
+            return true;
+        }
+        finally { SetCursorPos(original.X, original.Y); }
+    }
     private static void FormTests(string temp)
     {
         bool authorized = true; FakeTextReader text = new FakeTextReader();
+        using (Form game = new Form())
         using (FakeCapture capture = new FakeCapture())
         using (BlackjackOcrForm form = new BlackjackOcrForm(temp, delegate { return authorized; }, capture, text))
         {
+            game.Text = "Dummy game for overlay test"; game.Show(); game.Activate(); Application.DoEvents();
+            bool focused = SetForegroundWindow(game.Handle) && GetForegroundWindow() == game.Handle;
+            if (Environment.GetEnvironmentVariable("BLACKJACK_TEST_MOUSE") == "1")
+                Check(focused, "dummy game can be focused for real mouse test");
             form.Show(); Application.DoEvents();
+            if (focused) Check(GetForegroundWindow() == game.Handle, "showing the overlay does not activate it");
             CheckBox watching = (CheckBox)form.Controls.Find("visionWatching", false)[0];
             CheckBox noSplit = (CheckBox)form.Controls.Find("visionNoSplit", false)[0];
             CheckBox highlight = (CheckBox)form.Controls.Find("ocrHighlight", false)[0];
             CheckBox history = (CheckBox)form.Controls.Find("ocrHistory", false)[0];
             Label answer = (Label)form.Controls.Find("visionAdvice", false)[0];
             Label status = (Label)form.Controls.Find("ocrStatus", false)[0];
-            Check(!watching.Checked && !noSplit.Checked && !history.Checked && !highlight.Checked,
-                "capture, no-split confirmation, highlight and history are opt-in");
+            Check(!watching.Checked && !noSplit.Checked && !noSplit.Enabled && !history.Checked && !highlight.Checked,
+                "capture, confirmation, highlight and history are opt-in; confirmation needs a frame");
             Check(form.Controls.Find("visionManual", false).Length == 1, "manual fallback remains available");
-            history.Checked = true; highlight.Checked = true;
-            capture.Enabled = true; watching.Checked = true; noSplit.Checked = true;
-            PumpUntil(delegate { return answer.Text == "ХВАТИТ"; }, 15000, "two stable OCR observations produce an advisory stand");
+            Check(form.FormBorderStyle == FormBorderStyle.None && !form.ShowInTaskbar && form.TopMost &&
+                form.ClientSize.Width <= 320 && form.ClientSize.Height <= 270, "compact borderless topmost overlay");
+            PropertyInfo cpProperty = typeof(BlackjackOcrForm).GetProperty("CreateParams", BindingFlags.Instance | BindingFlags.NonPublic);
+            CreateParams cp = (CreateParams)cpProperty.GetValue(form, null);
+            Check((cp.ExStyle & 0x08000000) != 0 && (cp.ExStyle & 0x20) == 0,
+                "overlay does not activate and controls are not click-through into the game");
+            Check(SendMessage(form.Handle, 0x0021, IntPtr.Zero, IntPtr.Zero) == (IntPtr)3, "overlay returns MA_NOACTIVATE");
+            Button settings = (Button)form.Controls.Find("overlayOptions", false)[0];
+            int compactHeight = form.Height;
+            OverlayClick(settings);
+            Check(form.Height > compactHeight && history.Visible && highlight.Visible, "options expand inside the overlay");
+            OverlayClick(settings);
+            Check(form.Height == compactHeight && !history.Visible, "options collapse back to compact mode");
+            if (focused) Check(GetForegroundWindow() == game.Handle, "operating overlay settings preserves foreground");
+            history.Checked = true; highlight.Checked = true; capture.Enabled = true;
+            if (!PhysicalOverlayClick(watching, game)) OverlayClick(watching);
+            Check(watching.Checked, "non-activating click starts observation");
+            PumpUntil(delegate { return noSplit.Enabled && ((Label)form.Controls.Find("ocrHand", false)[0]).Text.Contains("19"); },
+                15000, "a fresh complete frame enables confirmation");
+            if (!PhysicalOverlayClick(noSplit, game)) OverlayClick(noSplit);
+            Check(noSplit.Checked, "non-activating click confirms the displayed hand");
+            if (focused) Check(GetForegroundWindow() == game.Handle, "confirming does not take the game focus");
+            PumpUntil(delegate { return answer.Text == "ХВАТИТ"; }, 15000, "two fresh OCR observations produce an advisory stand");
             Check(highlight.Checked && form.OwnedForms.Length == 1 && form.OwnedForms[0].Visible, "a stable advice shows the highlight");
             string log = Path.Combine(temp, "BlackjackHelper", "blackjack_log.csv");
             Check(File.Exists(log) && File.ReadAllLines(log).Length == 2, "opt-in history records one advice without screenshots");
@@ -365,12 +441,25 @@ internal static class BlackjackOcrRunner
             text.Hand = "Ваша рука: 19";
             PumpUntil(delegate { return ((Label)form.Controls.Find("ocrHand", false)[0]).Text.Contains("19"); }, 10000, "the next hand is visible");
             Check(answer.Text != "ХВАТИТ", "an old confirmation cannot be reused");
+            // The user sees 19 and confirms it, but the next observed hand is
+            // 18. It must not silently bind the confirmation to that new hand.
+            text.Hand = "Ваша рука: 18"; noSplit.Checked = true;
+            PumpUntil(delegate { return !noSplit.Checked && ((Label)form.Controls.Find("ocrHand", false)[0]).Text.Contains("18"); },
+                15000, "confirmation is bound to the displayed frame, not a later changed hand");
+            Check(answer.Text != "ХВАТИТ", "a changed hand cannot use the previous confirmation");
+            text.Hand = "Ваша рука: 19";
+            PumpUntil(delegate { return noSplit.Enabled && ((Label)form.Controls.Find("ocrHand", false)[0]).Text.Contains("19"); },
+                15000, "replacement hand is displayed before confirmation");
             noSplit.Checked = true;
             PumpUntil(delegate { return answer.Text == "ХВАТИТ"; }, 15000, "re-confirmed hand requires two fresh frames");
             capture.Enabled = false;
             PumpUntil(delegate { return !noSplit.Checked && answer.Text != "ХВАТИТ"; }, 5000, "focus loss clears advice");
             Check(!form.OwnedForms[0].Visible, "focus loss hides the highlight");
-            capture.Enabled = true; capture.DelayMs = 1800; noSplit.Checked = true;
+            capture.Enabled = true; capture.DelayMs = 0;
+            PumpUntil(delegate { return noSplit.Enabled; }, 15000, "fresh frame after returning to the game");
+            noSplit.Checked = true;
+            PumpUntil(delegate { return answer.Text == "ХВАТИТ"; }, 15000, "new confirmation after focus loss");
+            capture.DelayMs = 1800;
             int calls = Interlocked.CompareExchange(ref capture.Calls, 0, 0);
             PumpUntil(delegate { return Interlocked.CompareExchange(ref capture.Calls, 0, 0) > calls; }, 5000, "slow capture began");
             PumpUntil(delegate { return !noSplit.Checked; }, 8000, "stale capture clears confirmation");
@@ -465,6 +554,31 @@ internal static class BlackjackOcrRunner
                 BlackjackStrategy.Move move;
                 Check(Advice(turn, out move) && move == BlackjackStrategy.Move.Hit,
                     "masked three-card screenshot produces only a conditional hit");
+            }
+            using (Bitmap frame = new Bitmap(Path.Combine(fixtureDir, "turn_13_background.png")))
+            {
+                BlackjackOcrObservation turn = reader.Read(frame);
+                Console.WriteLine("Russian OCR with retained background: dealer=" + (turn.Dealer ?? "?") + ", hand=" +
+                    (turn.Hand == null ? "?" : turn.Hand.Total.ToString()) + ", hit=" + turn.Hit + ", stand=" + turn.Stand +
+                    ", double=" + turn.Double + ", split=" + turn.Split + ".");
+                if (turn.Dealer != "10" || turn.Hand == null || turn.Hand.Total != 13 || turn.Hit != true ||
+                    turn.Stand != true || turn.Double != false || turn.Split != false)
+                {
+                    foreach (Rectangle area in new Rectangle[] { BlackjackOcrLayout.DealerText, BlackjackOcrLayout.HandText, BlackjackOcrLayout.HandFocus,
+                        BlackjackOcrLayout.Hit, BlackjackOcrLayout.Stand, BlackjackOcrLayout.Double, BlackjackOcrLayout.Split })
+                    foreach (BlackjackOcrPreprocess mode in new BlackjackOcrPreprocess[] { BlackjackOcrPreprocess.None, BlackjackOcrPreprocess.BrightText, BlackjackOcrPreprocess.Contrast })
+                    {
+                        BlackjackOcrDocument diagnostic = ocr.Recognize(frame, area, area == BlackjackOcrLayout.HandText ? 2 : 3, mode);
+                        Console.WriteLine("Background fixture " + area + " " + mode + ": " + diagnostic.Text.Replace('\n', '|'));
+                    }
+                }
+                Check(turn.Dealer == "10" && turn.Hand != null && turn.Hand.Total == 13,
+                    "Russian OCR reads dealer and player total with the original surrounding pixels");
+                Check(turn.Hit == true && turn.Stand == true && turn.Double == false && turn.Split == false,
+                    "Russian OCR locates the active and disabled buttons with the original surrounding pixels");
+                BlackjackStrategy.Move move;
+                Check(Advice(turn, out move) && move == BlackjackStrategy.Move.Hit,
+                    "retained-background active frame produces only a conditional hit");
             }
             foreach (string name in new string[] { "betting_open.png", "betting_entry.png", "dealing.png",
                 "dealer_reveal.png", "settlement.png", "bust.png" })
