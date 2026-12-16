@@ -8,7 +8,7 @@ if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion.Major 
 }
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
-. (Join-Path $PSScriptRoot 'rmacro\build\WindowsOcrReferences.ps1')
+. (Join-Path $PSScriptRoot 'rmacro\tools\WindowsOcrReferences.ps1')
 $csc = Join-Path ([System.Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) 'csc.exe'
 if (-not (Test-Path -LiteralPath $csc)) { throw 'The .NET Framework C# compiler was not found.' }
 $null = New-Item -ItemType Directory -Path $OutputDirectory -Force

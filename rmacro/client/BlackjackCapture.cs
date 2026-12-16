@@ -70,7 +70,7 @@ namespace RMacro
         internal static bool OverlapsImportantArea(Rectangle bounds, Rectangle helper)
         {
             // Both the previous rank-reader areas and the complete OCR crops
-            // must remain visible. The fallback card extends to y=182.
+            // must remain visible; the upper crop keeps a small safety margin.
             return helper.IntersectsWith(Area(bounds, 700, 125, 170, 75)) ||
                 helper.IntersectsWith(Area(bounds, 630, 690, 310, 70)) ||
                 helper.IntersectsWith(Area(bounds, 625, 765, 325, 95)) ||

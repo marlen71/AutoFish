@@ -2,7 +2,7 @@
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
-. (Join-Path $root 'rmacro\build\WindowsOcrReferences.ps1')
+. (Join-Path $root 'rmacro\tools\WindowsOcrReferences.ps1')
 $csc = Join-Path ([System.Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) 'csc.exe'
 $exe = Join-Path ([IO.Path]::GetTempPath()) ('blackjack-ocr-test-' + [Guid]::NewGuid().ToString('N') + '.exe')
 try {
@@ -32,7 +32,8 @@ try {
         throw "BlackJack OCR compilation failed: $compilerExit"
     }
     $ErrorActionPreference = 'Continue'
-    $output = & $exe 2>&1
+    $fixtureDir = Join-Path $root 'rmacro\tests\fixtures\blackjack-ocr'
+    $output = & $exe $fixtureDir 2>&1
     $testExit = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
     foreach ($line in $output) { Write-Host $line }

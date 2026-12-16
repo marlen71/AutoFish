@@ -10,6 +10,41 @@ permissions:
   contents: read
 
 jobs:
+  russian-ocr:
+    # Installing optional OCR language packs is intentionally limited to an
+    # explicit manual run, on a fresh hosted runner (never a customer PC).
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Install Russian OCR on this temporary runner if available
+        id: language
+        continue-on-error: true
+        timeout-minutes: 8
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          foreach ($capability in @('Language.Basic~~~ru-RU~0.0.1.0', 'Language.OCR~~~ru-RU~0.0.1.0')) {
+            $state = (Get-WindowsCapability -Online -Name $capability).State
+            Write-Host "$capability is $state"
+            if ($state -ne 'Installed') { Add-WindowsCapability -Online -Name $capability | Out-Host }
+            if ((Get-WindowsCapability -Online -Name $capability).State -ne 'Installed') { throw "$capability was not installed" }
+          }
+      - name: Report unavailable Russian OCR capability
+        if: steps.language.outcome != 'success'
+        shell: powershell
+        run: Write-Warning 'Russian OCR capability could not be installed; this check is inconclusive.'
+      - name: Test real Russian Windows OCR on anonymized UI regions
+        if: steps.language.outcome == 'success'
+        timeout-minutes: 5
+        shell: powershell
+        env:
+          BLACKJACK_REQUIRE_RUSSIAN_OCR: '1'
+        run: .\rmacro\tests\Run-BlackjackOcr.ps1
+
   build:
     runs-on: windows-2022
     permissions:

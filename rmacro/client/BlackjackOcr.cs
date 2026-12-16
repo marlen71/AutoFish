@@ -8,19 +8,19 @@ using System.Text.RegularExpressions;
 
 namespace RMacro
 {
-    // Coordinates from the user's 1920 x 1080 PowerShell prototype. These are
-    // relative to the visible GTA5 client area, not absolute desktop pixels.
+    // Coordinates are relative to the visible 1920 x 1080 GTA5 client area.
+    // Text regions originate in the prototype; button bounds are corrected
+    // against anonymized 1920 x 1080 player-turn and dealing screenshots.
     internal static class BlackjackOcrLayout
     {
         internal const int Width = 1920, Height = 1080;
         internal static readonly Rectangle DealerText = new Rectangle(700, 20, 540, 155);
-        internal static readonly Rectangle DealerCard = new Rectangle(898, 50, 124, 132);
         // The original script requested 330 pixels from y=760; clamp it to 1080.
         internal static readonly Rectangle HandText = new Rectangle(520, 760, 900, 320);
-        internal static readonly Rectangle Hit = new Rectangle(853, 952, 140, 40);
-        internal static readonly Rectangle Stand = new Rectangle(1033, 952, 130, 40);
-        internal static readonly Rectangle Double = new Rectangle(853, 1000, 140, 40);
-        internal static readonly Rectangle Split = new Rectangle(1033, 1000, 130, 40);
+        internal static readonly Rectangle Hit = new Rectangle(780, 948, 180, 44);
+        internal static readonly Rectangle Stand = new Rectangle(964, 948, 180, 44);
+        internal static readonly Rectangle Double = new Rectangle(780, 996, 180, 44);
+        internal static readonly Rectangle Split = new Rectangle(964, 996, 180, 44);
 
         internal static Rectangle OnScreen(Rectangle game, Rectangle part)
         {
@@ -67,9 +67,10 @@ namespace RMacro
         internal string Text = "";
         internal readonly List<BlackjackOcrWord> Words = new List<BlackjackOcrWord>();
     }
+    internal enum BlackjackOcrPreprocess { None, Contrast, BrightText }
     internal interface IBlackjackOcrTextReader
     {
-        BlackjackOcrDocument Recognize(Bitmap normalized, Rectangle area, int scale, bool enhance);
+        BlackjackOcrDocument Recognize(Bitmap normalized, Rectangle area, int scale, BlackjackOcrPreprocess preprocess);
     }
 
     internal sealed class BlackjackOcrHand
@@ -101,14 +102,16 @@ namespace RMacro
     internal static class BlackjackOcrParser
     {
         private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-        private const string DealerLabel = @"(?<![\p{L}\p{N}])(?:рук(?:а|и)?\s+дилера|дилер(?:а)?(?:\s+рук(?:а|и)?)?)(?![\p{L}\p{N}])";
+        private const string DealerLabel = @"(?<![\p{L}\p{N}])(?:рук(?:а|и)?[ \t]+дилера|дилер(?:а)?(?:[ \t]+рук(?:а|и)?)?)(?![\p{L}\p{N}])";
         private static readonly Regex DealerLabelPattern = new Regex(DealerLabel, Options);
         private static readonly Regex DealerPattern = new Regex(
-            DealerLabel + @"\s*[:=\-]?\s*(?<rank>10|11|[2-9AАKКQДJВ])(?=$|[^\p{L}\p{N}/|])", Options);
+            DealerLabel + @"[ \t]*[:=\-]?[ \t]*(?<rank>10|11|[2-9AАKКQДJВ])(?=$|[^\p{L}\p{N}/|])", Options);
         private static readonly Regex HandPattern = new Regex(
-            @"(?<![\p{L}\p{N}])(?:(?<who>ваша|левая|правая)\s+)?рук(?:а|и)?\s*[:=\-]?\s*(?<low>[0-9]{1,2})(?:\s*[/|]\s*(?<high>[0-9]{1,2}))?(?![0-9])", Options);
+            @"(?<![\p{L}\p{N}])(?:(?<who>ваша|левая|правая)[ \t]+)?рук(?:а|и)?[ \t]*[:=\-]?[ \t]*(?<low>[0-9]{1,2})(?:[ \t]*[/|][ \t]*(?<high>[0-9]{1,2}))?(?![\p{L}\p{N}])", Options);
+        private static readonly Regex HandLabelPattern = new Regex(@"(?<![\p{L}\p{N}])рук(?:а|и)?(?![\p{L}\p{N}])", Options);
         private static readonly Regex SplitPattern = new Regex(@"(?<!\p{L})(?:левая|правая)\s+рук", Options);
-        private static readonly Regex ResultPattern = new Regex(@"выигр|проигр|ничь|подсч[её]т|\bpush\b", Options);
+        private static readonly Regex ResultPattern = new Regex(
+            @"выигр|проигр|ничь|подсч[её]т|\bpush\b|дилер\s+открыва|ставки\s+открыты|сделать\s+ставку", Options);
 
         internal enum ParseState { Missing, Found, Ambiguous }
         internal static string Rank(string text, bool dealerTotal)
@@ -137,21 +140,6 @@ namespace RMacro
             if (DealerLabelPattern.Matches(text ?? "").Count != DealerPattern.Matches(text ?? "").Count)
             { value = null; return ParseState.Ambiguous; }
             return seen ? ParseState.Found : ParseState.Missing;
-        }
-        internal static string DealerCard(BlackjackOcrDocument doc)
-        {
-            if (doc == null) return null;
-            string result = null; int count = 0;
-            foreach (BlackjackOcrWord word in doc.Words)
-            {
-                if (word == null || word.Bounds.Height < 16 || !BlackjackOcrLayout.DealerCard.Contains(word.Bounds)) continue;
-                string rank = Rank(word.Text, false);
-                if (rank == null) continue;
-                result = rank; count++;
-            }
-            // A single unambiguous rank only; never select the largest text from
-            // conflicting cards as the original heuristic did.
-            return count == 1 ? result : null;
         }
         internal static BlackjackOcrHand Hand(string text, out bool multiple)
         {
@@ -185,6 +173,7 @@ namespace RMacro
             if (low < 4 || low > 21 || (saysSoft && low < 12)) return null;
             return new BlackjackOcrHand { Total = low, Soft = saysSoft ? (bool?)true : saysHard || low < 12 ? (bool?)false : null };
         }
+        internal static bool HasHandLabel(string text) { return HandLabelPattern.IsMatch(text ?? ""); }
         internal static bool HasResult(string text) { return ResultPattern.IsMatch(text ?? ""); }
     }
 
@@ -250,7 +239,7 @@ namespace RMacro
                 // A dim disabled label may be absent in the ordinary scan.
                 // Contrast enhancement only helps OCR locate it; its brightness
                 // is always measured in the unmodified frame.
-                BlackjackOcrDocument enhanced = reader.Recognize(frame, area, 4, true);
+                BlackjackOcrDocument enhanced = reader.Recognize(frame, area, 4, BlackjackOcrPreprocess.Contrast);
                 word = BlackjackOcrButtons.Find(enhanced, name, area);
             }
             return BlackjackOcrButtons.Brightness(frame, word, area);
@@ -259,18 +248,41 @@ namespace RMacro
         {
             using (Bitmap frame = BlackjackOcrLayout.Normalize(captured))
             {
-                BlackjackOcrDocument top = reader.Recognize(frame, BlackjackOcrLayout.DealerText, 3, false);
-                BlackjackOcrDocument bottom = reader.Recognize(frame, BlackjackOcrLayout.HandText, 2, false);
+                BlackjackOcrDocument top = reader.Recognize(frame, BlackjackOcrLayout.DealerText, 3, BlackjackOcrPreprocess.None);
+                BlackjackOcrDocument bottom = reader.Recognize(frame, BlackjackOcrLayout.HandText, 2, BlackjackOcrPreprocess.None);
+                string topText = top == null ? "" : top.Text ?? "";
+                string bottomText = bottom == null ? "" : bottom.Text ?? "";
                 BlackjackOcrObservation result = new BlackjackOcrObservation();
-                string dealer; BlackjackOcrParser.ParseState state = BlackjackOcrParser.Dealer(top == null ? null : top.Text, out dealer);
+                if (BlackjackOcrParser.HasResult(topText + "\n" + bottomText))
+                { result.Note = "Сейчас не ход игрока или раздача завершена."; return result; }
+
+                string dealer; BlackjackOcrParser.ParseState state = BlackjackOcrParser.Dealer(topText, out dealer);
                 if (state == BlackjackOcrParser.ParseState.Missing)
-                    dealer = BlackjackOcrParser.DealerCard(reader.Recognize(frame, BlackjackOcrLayout.DealerCard, 4, false));
-                result.Dealer = dealer;
+                {
+                    // A high-contrast pass can recover white table text over a
+                    // busy background. Never override a conflicting raw value.
+                    BlackjackOcrDocument bright = reader.Recognize(frame, BlackjackOcrLayout.DealerText, 3, BlackjackOcrPreprocess.BrightText);
+                    string text = bright == null ? "" : bright.Text ?? "";
+                    if (BlackjackOcrParser.HasResult(text))
+                    { result.Note = "Сейчас не ход игрока или раздача завершена."; return result; }
+                    state = BlackjackOcrParser.Dealer(text, out dealer);
+                }
+                // Do not guess a card from the old fallback rectangle. In the
+                // supplied player-turn screen it also contains a countdown and
+                // dealer text, and can therefore misidentify a digit as a card.
+                result.Dealer = state == BlackjackOcrParser.ParseState.Found ? dealer : null;
+
                 bool multiple;
-                result.Hand = BlackjackOcrParser.Hand(bottom == null ? null : bottom.Text, out multiple);
+                result.Hand = BlackjackOcrParser.Hand(bottomText, out multiple);
+                if (result.Hand == null && !multiple && !BlackjackOcrParser.HasHandLabel(bottomText))
+                {
+                    BlackjackOcrDocument bright = reader.Recognize(frame, BlackjackOcrLayout.HandText, 2, BlackjackOcrPreprocess.BrightText);
+                    string text = bright == null ? "" : bright.Text ?? "";
+                    if (BlackjackOcrParser.HasResult(text))
+                    { result.Note = "Сейчас не ход игрока или раздача завершена."; return result; }
+                    result.Hand = BlackjackOcrParser.Hand(text, out multiple);
+                }
                 result.MultipleHands = multiple;
-                if (BlackjackOcrParser.HasResult((top == null ? "" : top.Text) + " " + (bottom == null ? "" : bottom.Text)))
-                { result.Note = "Раздача завершена или результат неясен."; return result; }
                 result.Hit = Button(frame, bottom, "hit", BlackjackOcrLayout.Hit);
                 result.Stand = Button(frame, bottom, "stand", BlackjackOcrLayout.Stand);
                 result.Double = Button(frame, bottom, "double", BlackjackOcrLayout.Double);

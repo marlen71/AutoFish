@@ -24,7 +24,7 @@ namespace RMacro
         private object backend;
         internal WindowsBlackjackOcrTextReader() : this("ru-RU") { }
         internal WindowsBlackjackOcrTextReader(string language) { this.language = language; }
-        public BlackjackOcrDocument Recognize(Bitmap normalized, Rectangle area, int scale, bool enhance)
+        public BlackjackOcrDocument Recognize(Bitmap normalized, Rectangle area, int scale, BlackjackOcrPreprocess preprocess)
         {
             if (backend == null)
             {
@@ -38,7 +38,7 @@ namespace RMacro
             }
             // A decoding/recognition error after initialization is not evidence
             // that the language is absent. Let the caller discard this frame.
-            return ((WindowsBlackjackOcrBackend)backend).Recognize(normalized, area, scale, enhance);
+            return ((WindowsBlackjackOcrBackend)backend).Recognize(normalized, area, scale, preprocess);
         }
         private static BlackjackOcrUnavailableException Missing()
         { return new BlackjackOcrUnavailableException("Windows OCR недоступен. Нужны Windows 10/11 и установленное распознавание русского языка; используйте ручной ввод."); }
@@ -59,10 +59,26 @@ namespace RMacro
             for (int i = 0; i < histogram.Length; i++) { current += histogram[i]; if (current >= wanted) return i; }
             return 255;
         }
-        private static Bitmap Crop(Bitmap source, Rectangle area, bool enhance)
+        private static Bitmap Crop(Bitmap source, Rectangle area, BlackjackOcrPreprocess preprocess)
         {
             Bitmap crop = source.Clone(area, PixelFormat.Format32bppArgb);
-            if (!enhance) return crop;
+            if (preprocess == BlackjackOcrPreprocess.None) return crop;
+            if (preprocess == BlackjackOcrPreprocess.BrightText)
+            {
+                // White captions on the busy game background are easier to
+                // read as dark ink. This pass locates text only: button states
+                // are always measured from the unaltered captured pixels.
+                for (int y = 0; y < crop.Height; y++) for (int x = 0; x < crop.Width; x++)
+                {
+                    Color p = crop.GetPixel(x, y);
+                    int lum = (299 * p.R + 587 * p.G + 114 * p.B) / 1000;
+                    int v = lum >= 210 ? 0 : 255;
+                    crop.SetPixel(x, y, Color.FromArgb(255, v, v, v));
+                }
+                return crop;
+            }
+            if (preprocess != BlackjackOcrPreprocess.Contrast)
+            { crop.Dispose(); throw new ArgumentException("Неизвестная обработка OCR."); }
             int[] histogram = new int[256];
             for (int y = 0; y < crop.Height; y++) for (int x = 0; x < crop.Width; x++)
             {
@@ -80,12 +96,12 @@ namespace RMacro
             }
             return crop;
         }
-        internal BlackjackOcrDocument Recognize(Bitmap source, Rectangle area, int scale, bool enhance)
+        internal BlackjackOcrDocument Recognize(Bitmap source, Rectangle area, int scale, BlackjackOcrPreprocess preprocess)
         {
             if (source == null || scale < 1 || scale > 4 || !new Rectangle(0, 0, source.Width, source.Height).Contains(area))
                 throw new ArgumentException("Недопустимая область OCR.");
             byte[] png;
-            using (Bitmap crop = Crop(source, area, enhance))
+            using (Bitmap crop = Crop(source, area, preprocess))
             using (Bitmap enlarged = new Bitmap(area.Width * scale, area.Height * scale, PixelFormat.Format32bppArgb))
             using (MemoryStream memory = new MemoryStream())
             {

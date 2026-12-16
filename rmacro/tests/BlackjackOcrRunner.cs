@@ -50,11 +50,12 @@ internal static class BlackjackOcrRunner
         Check(BlackjackOcrParser.Hand("левая рука: 18", out multiple) == null && multiple, "one visible split hand is not trusted");
         Check(BlackjackOcrParser.Hand("левая рука: 18\nправая рука: 18", out multiple) == null && multiple, "multiple hands rejected even when equal");
         Check(BlackjackOcrParser.HasResult("Выигрыш") && !BlackjackOcrParser.HasResult("Blackjack Helper"), "result detection does not confuse a title with a result");
-        BlackjackOcrDocument card = new BlackjackOcrDocument();
-        card.Words.Add(new BlackjackOcrWord { Text = "Q", Bounds = new Rectangle(910, 70, 20, 25) });
-        Check(BlackjackOcrParser.DealerCard(card) == "10", "single fallback card");
-        card.Words.Add(new BlackjackOcrWord { Text = "8", Bounds = new Rectangle(940, 70, 20, 25) });
-        Check(BlackjackOcrParser.DealerCard(card) == null, "conflicting fallback cards not guessed");
+        Check(BlackjackOcrParser.Dealer("Рука дилера:\n6", out dealer) != BlackjackOcrParser.ParseState.Found, "a number on another line is not the dealer value");
+        Check(BlackjackOcrParser.Hand("Ваша рука:\n5", out multiple) == null, "a number on another line is not the player total");
+        Check(BlackjackOcrParser.Hand("Ваша рука: 25", out multiple) == null && BlackjackOcrParser.HasHandLabel("Ваша рука: 25"), "bust stays invalid rather than retrying as five");
+        Check(BlackjackOcrParser.HasResult("Дилер открывает карты") && BlackjackOcrParser.HasResult("Ставки открыты") &&
+            BlackjackOcrParser.HasResult("Сделать ставку") && BlackjackOcrParser.HasResult("Подсчёт"), "known non-turn phases block advice");
+        Check(!BlackjackOcrParser.HasResult("Ваша рука: 13\nСтавка: 5\nВаш ход"), "ordinary stake text does not suppress a player turn");
     }
     private static void AdvisorTests()
     {
@@ -108,10 +109,11 @@ internal static class BlackjackOcrRunner
     { using (Brush brush = new SolidBrush(color)) g.FillRectangle(brush, area); }
     private static Rectangle WordBox(string name)
     {
-        if (name == "hit") return new Rectangle(865, 960, 65, 18);
-        if (name == "stand") return new Rectangle(1045, 960, 68, 18);
-        if (name == "double") return new Rectangle(865, 1008, 70, 18);
-        return new Rectangle(1045, 1008, 70, 18);
+        // Word boxes were measured on the anonymized 1920×1080 screenshots.
+        if (name == "hit") return new Rectangle(824, 961, 37, 18);
+        if (name == "stand") return new Rectangle(1021, 961, 61, 15);
+        if (name == "double") return new Rectangle(832, 1009, 73, 18);
+        return new Rectangle(994, 1009, 70, 15);
     }
     private static Bitmap Frame(bool splitOn)
     {
@@ -133,15 +135,17 @@ internal static class BlackjackOcrRunner
     private sealed class FakeTextReader : IBlackjackOcrTextReader
     {
         internal volatile string Dealer = "Рука дилера: 10", Hand = "Ваша рука: 19";
+        internal volatile string BrightDealer = "", BrightHand = "";
         internal volatile bool MissingSplit, Unavailable;
-        public BlackjackOcrDocument Recognize(Bitmap bitmap, Rectangle area, int scale, bool enhance)
+        public BlackjackOcrDocument Recognize(Bitmap bitmap, Rectangle area, int scale, BlackjackOcrPreprocess preprocess)
         {
             if (Unavailable) throw new BlackjackOcrUnavailableException("fixture OCR language missing");
             BlackjackOcrDocument doc = new BlackjackOcrDocument();
-            if (area == BlackjackOcrLayout.DealerText) doc.Text = Dealer;
-            else if (area == BlackjackOcrLayout.HandText || enhance)
+            if (area == BlackjackOcrLayout.DealerText)
+                doc.Text = preprocess == BlackjackOcrPreprocess.BrightText ? BrightDealer : Dealer;
+            else if (area == BlackjackOcrLayout.HandText || preprocess == BlackjackOcrPreprocess.Contrast)
             {
-                doc.Text = Hand;
+                doc.Text = preprocess == BlackjackOcrPreprocess.BrightText ? BrightHand : Hand;
                 foreach (string name in new string[] { "hit", "stand", "double", "split" })
                 {
                     if (name == "split" && MissingSplit) continue;
@@ -180,7 +184,7 @@ internal static class BlackjackOcrRunner
         Check(BlackjackCapture.IsGameProcess("GTA5") && BlackjackCapture.IsGameProcess("gta5_enhanced"), "both exact GTA process names are allowed");
         Check(!BlackjackCapture.IsGameProcess("GTA5_other") && !BlackjackCapture.IsGameProcess("RMRP") && !BlackjackCapture.IsGameProcess(null), "window titles and unrelated processes are not trusted");
         Rectangle game = new Rectangle(-1920, 10, 1920, 1080);
-        Check(BlackjackOcrLayout.OnScreen(game, BlackjackOcrLayout.Hit) == new Rectangle(-1067, 962, 140, 40), "relative layout supports negative monitor coordinates");
+        Check(BlackjackOcrLayout.OnScreen(game, BlackjackOcrLayout.Hit) == new Rectangle(-1140, 958, 180, 44), "relative layout supports negative monitor coordinates");
         Check(BlackjackCapture.OverlapsImportantArea(new Rectangle(0, 0, 1920, 1080), new Rectangle(1100, 50, 100, 60)), "helper covering dealer OCR is blocked");
         Check(BlackjackCapture.OverlapsImportantArea(new Rectangle(0, 0, 1920, 1080), new Rectangle(1300, 850, 100, 60)), "helper covering hand OCR is blocked");
         Check(!BlackjackCapture.OverlapsImportantArea(new Rectangle(0, 0, 1920, 1080), new Rectangle(10, 600, 300, 400)), "helper beside OCR is permitted");
@@ -210,6 +214,87 @@ internal static class BlackjackOcrRunner
         {
             bool rejected = false; try { reader.Read(bad); } catch (ArgumentException) { rejected = true; }
             Check(rejected, "unsupported aspect ratio is rejected");
+        }
+    }
+    private static void PhaseAndFallbackTests()
+    {
+        FakeTextReader text = new FakeTextReader();
+        BlackjackOcrTableReader reader = new BlackjackOcrTableReader(text);
+        using (Bitmap frame = Frame(false))
+        {
+            // The enhanced text pass is allowed only when the unmodified scan
+            // contains no labelled value. Its output still requires the same
+            // button, split, confirmation and stability checks.
+            text.Dealer = "noise"; text.BrightDealer = "Рука дилера: 10";
+            text.Hand = "noise"; text.BrightHand = "Ваша рука: 13";
+            BlackjackOcrObservation found = reader.Read(frame); BlackjackStrategy.Move move;
+            Check(found.Dealer == "10" && found.Hand != null && found.Hand.Total == 13,
+                "enhanced text can recover missing labelled totals");
+            Check(Advice(found, out move) && move == BlackjackStrategy.Move.Hit,
+                "three-card total 13 versus 10 conditionally hits when hard and soft agree");
+
+            text.Dealer = "Рука дилера: 18"; text.BrightDealer = "Рука дилера: 10";
+            Check(reader.Read(frame).Dealer == null, "enhanced OCR cannot override a conflicting dealer total");
+            text.Dealer = "Рука дилера: 10"; text.Hand = "Ваша рука: 25"; text.BrightHand = "Ваша рука: 5";
+            BlackjackOcrObservation bust = reader.Read(frame);
+            Check(bust.Hand == null && !Advice(bust, out move), "a bust cannot be rescued as a valid hand");
+
+            text.Hand = "Ваша рука: 13";
+            text.Dealer = "Рука дилера: 10\nДилер открывает карты";
+            Check(!Advice(reader.Read(frame), out move), "dealer reveal blocks even spurious bright action labels");
+            text.Dealer = "Рука дилера: 10\nСтавки открыты";
+            Check(!Advice(reader.Read(frame), out move), "betting-open phase blocks even spurious action labels");
+            text.Dealer = "Рука дилера: 10"; text.Hand = "Ваша рука: 13\nСделать ставку";
+            Check(!Advice(reader.Read(frame), out move), "bet-entry phase blocks even spurious action labels");
+            text.Dealer = "Рука дилера: 20\nПодсчёт"; text.Hand = "Ваша рука: 13\nВы проиграли";
+            Check(!Advice(reader.Read(frame), out move), "settlement blocks even spurious action labels");
+
+            text.Dealer = "00:06"; text.BrightDealer = ""; text.Hand = "Ваша рука: 13";
+            Check(reader.Read(frame).Dealer == null, "a countdown is never used as an unlabelled dealer card");
+        }
+    }
+    private static void MaskedFixturePixelTests(string fixtureDir)
+    {
+        string[] names = new string[] { "hit", "stand", "double", "split" };
+        string[] labels = new string[] { "Ещё", "Хватит", "Удвоить", "Разбить" };
+        Rectangle[] areas = new Rectangle[] { BlackjackOcrLayout.Hit, BlackjackOcrLayout.Stand,
+            BlackjackOcrLayout.Double, BlackjackOcrLayout.Split };
+        foreach (string file in new string[] { "turn_13.png", "dealing.png" })
+        using (Bitmap input = new Bitmap(Path.Combine(fixtureDir, file)))
+        using (Bitmap frame = BlackjackOcrLayout.Normalize(input))
+        {
+            BlackjackOcrDocument doc = new BlackjackOcrDocument();
+            for (int i = 0; i < names.Length; i++)
+                doc.Words.Add(new BlackjackOcrWord { Text = labels[i], Bounds = WordBox(names[i]) });
+            for (int i = 0; i < names.Length; i++)
+            {
+                BlackjackOcrWord word = BlackjackOcrButtons.Find(doc, names[i], areas[i]);
+                Check(word != null, file + ": measured " + names[i] + " label is inside its corrected area");
+                bool? value = BlackjackOcrButtons.Brightness(frame, word, areas[i]);
+                if (file == "turn_13.png")
+                    Check(value.HasValue && value.Value == (i < 2), file + ": real button brightness " + names[i]);
+                else
+                    Check(value != true, file + ": dim button is never active " + names[i]);
+            }
+        }
+        using (Bitmap frame = new Bitmap(Path.Combine(fixtureDir, "turn_13.png")))
+        {
+            FakeTextReader text = new FakeTextReader(); text.Hand = "Ваша рука: 13";
+            BlackjackOcrObservation seen = new BlackjackOcrTableReader(text).Read(frame);
+            BlackjackStrategy.Move move;
+            Check(seen.Hit == true && seen.Stand == true && seen.Double == false && seen.Split == false,
+                "active screenshot pixels plus supplied OCR words preserve all four states");
+            Check(Advice(seen, out move) && move == BlackjackStrategy.Move.Hit,
+                "active screenshot pixels and supplied OCR text pass the two-frame gate");
+        }
+        using (Bitmap frame = new Bitmap(Path.Combine(fixtureDir, "dealing.png")))
+        {
+            FakeTextReader text = new FakeTextReader(); text.Hand = "Ваша рука: 5";
+            // Even an erroneously supplied dealer value cannot make the dim
+            // initial-dealing buttons into an active player turn.
+            BlackjackOcrObservation seen = new BlackjackOcrTableReader(text).Read(frame);
+            BlackjackStrategy.Move move;
+            Check(!seen.IsPlayerTurn && !Advice(seen, out move), "initial dealing remains non-actionable with a spurious dealer");
         }
     }
     private static BlackjackStrategy.Move _move;
@@ -297,7 +382,7 @@ internal static class BlackjackOcrRunner
             { g.Clear(Color.White); g.DrawString("12345", font, Brushes.Black, 8, 8); }
             try
             {
-                BlackjackOcrDocument doc = new WindowsBlackjackOcrTextReader("en-US").Recognize(image, new Rectangle(0, 0, 440, 100), 1, false);
+                BlackjackOcrDocument doc = new WindowsBlackjackOcrTextReader("en-US").Recognize(image, new Rectangle(0, 0, 440, 100), 1, BlackjackOcrPreprocess.None);
                 Check(doc.Text.Replace(" ", "").Contains("12345"), "real Windows OCR reads a generated number in memory");
                 Console.WriteLine("Windows OCR synthetic English smoke: passed.");
             }
@@ -314,24 +399,73 @@ internal static class BlackjackOcrRunner
             { g.Clear(Color.White); g.DrawString("Рука дилера: 10", font, Brushes.Black, 8, 8); }
             try
             {
-                BlackjackOcrDocument doc = new WindowsBlackjackOcrTextReader("ru-RU").Recognize(image, new Rectangle(0, 0, 640, 100), 1, false);
+                BlackjackOcrDocument doc = new WindowsBlackjackOcrTextReader("ru-RU").Recognize(image, new Rectangle(0, 0, 640, 100), 1, BlackjackOcrPreprocess.None);
                 string dealer;
                 Check(BlackjackOcrParser.Dealer(doc.Text, out dealer) == BlackjackOcrParser.ParseState.Found && dealer == "10",
                     "real Russian Windows OCR reads a generated dealer line");
                 Console.WriteLine("Windows OCR synthetic Russian smoke: passed.");
             }
             catch (BlackjackOcrUnavailableException ex)
-            { Console.WriteLine("Windows OCR synthetic Russian smoke skipped (language/runtime unavailable): " + ex.Message); }
+            {
+                if (Environment.GetEnvironmentVariable("BLACKJACK_REQUIRE_RUSSIAN_OCR") == "1") throw;
+                Console.WriteLine("Windows OCR synthetic Russian smoke skipped (language/runtime unavailable): " + ex.Message);
+            }
+        }
+    }
+    private static void RussianMaskedFixtureTests(string fixtureDir)
+    {
+        WindowsBlackjackOcrTextReader ocr = new WindowsBlackjackOcrTextReader("ru-RU");
+        BlackjackOcrTableReader reader = new BlackjackOcrTableReader(ocr);
+        try
+        {
+            using (Bitmap frame = new Bitmap(Path.Combine(fixtureDir, "turn_13.png")))
+            {
+                Stopwatch elapsed = Stopwatch.StartNew();
+                BlackjackOcrObservation turn = reader.Read(frame);
+                Console.WriteLine("Masked Russian player turn: dealer=" + (turn.Dealer ?? "?") + ", hand=" +
+                    (turn.Hand == null ? "?" : turn.Hand.Total.ToString()) + ", hit=" + turn.Hit + ", stand=" + turn.Stand +
+                    ", double=" + turn.Double + ", split=" + turn.Split + ", elapsed=" + elapsed.ElapsedMilliseconds + "ms.");
+                if (turn.Dealer != "10" || turn.Hand == null || turn.Hand.Total != 13 || turn.Hit != true ||
+                    turn.Stand != true || turn.Double != false || turn.Split != false)
+                {
+                    BlackjackOcrDocument top = ocr.Recognize(frame, BlackjackOcrLayout.DealerText, 3, BlackjackOcrPreprocess.None);
+                    BlackjackOcrDocument bottom = ocr.Recognize(frame, BlackjackOcrLayout.HandText, 2, BlackjackOcrPreprocess.None);
+                    Console.WriteLine("Masked top OCR: " + top.Text.Replace('\n', '|'));
+                    Console.WriteLine("Masked bottom OCR: " + bottom.Text.Replace('\n', '|'));
+                }
+                Check(turn.Dealer == "10" && turn.Hand != null && turn.Hand.Total == 13,
+                    "Russian Windows OCR reads the masked active screenshot totals");
+                Check(turn.Hit == true && turn.Stand == true && turn.Double == false && turn.Split == false,
+                    "Russian Windows OCR and original masked pixels read active and disabled buttons");
+                BlackjackStrategy.Move move;
+                Check(Advice(turn, out move) && move == BlackjackStrategy.Move.Hit,
+                    "masked three-card screenshot produces only a conditional hit");
+            }
+            foreach (string name in new string[] { "betting_open.png", "betting_entry.png", "dealing.png",
+                "dealer_reveal.png", "settlement.png", "bust.png" })
+            using (Bitmap frame = new Bitmap(Path.Combine(fixtureDir, name)))
+            {
+                BlackjackOcrObservation observation = reader.Read(frame); BlackjackStrategy.Move move;
+                Check(!Advice(observation, out move), "Russian Windows OCR: no advice for masked " + name);
+            }
+            Console.WriteLine("Russian Windows OCR on anonymized text/button fixtures: passed; this is not a live GTA test.");
+        }
+        catch (BlackjackOcrUnavailableException ex)
+        {
+            if (Environment.GetEnvironmentVariable("BLACKJACK_REQUIRE_RUSSIAN_OCR") == "1") throw;
+            Console.WriteLine("Russian Windows OCR fixtures skipped (language/runtime unavailable): " + ex.Message);
         }
     }
     [STAThread]
-    public static int Main()
+    public static int Main(string[] args)
     {
         string temp = Path.Combine(Path.GetTempPath(), "blackjack-ocr-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
         try
         {
-            ParserTests(); AdvisorTests(); ImageAndReadTests(); WindowsOcrSmoke(); RussianOcrSmoke(); HighlightTests(); FormTests(temp);
+            if (args.Length != 1 || !Directory.Exists(args[0])) throw new ArgumentException("Anonymized OCR fixture directory is required.");
+            ParserTests(); AdvisorTests(); ImageAndReadTests(); PhaseAndFallbackTests(); MaskedFixturePixelTests(args[0]);
+            WindowsOcrSmoke(); RussianOcrSmoke(); RussianMaskedFixtureTests(args[0]); HighlightTests(); FormTests(temp);
             Console.WriteLine("PASS: " + count + " OCR, strategy, freshness, UI and authorization assertions. GTA5 was not tested.");
             return 0;
         }
