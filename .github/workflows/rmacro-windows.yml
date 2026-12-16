@@ -11,9 +11,9 @@ permissions:
 
 jobs:
   russian-ocr:
-    # Installing optional OCR language packs is intentionally limited to an
-    # explicit manual run, on a fresh hosted runner (never a customer PC).
-    if: github.event_name == 'workflow_dispatch'
+    # Installing optional OCR language packs is limited to an explicit manual
+    # run or an opted-in commit, on a fresh runner (never a customer PC).
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[russian-ocr]')
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
