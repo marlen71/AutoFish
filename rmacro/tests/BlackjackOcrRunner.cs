@@ -372,8 +372,7 @@ internal static class BlackjackOcrRunner
         // Optional real desktop interaction on the CI runner only. The
         // foreground window is our own dummy form, and the click is sent only
         // if the exact control HWND is under the pointer. No GTA input exists.
-        if (Environment.GetEnvironmentVariable("BLACKJACK_TEST_MOUSE") != "1") return false;
-        if (GetForegroundWindow() != game.Handle) throw new Exception("The dummy game is not foreground for the mouse test.");
+        if (Environment.GetEnvironmentVariable("BLACKJACK_TEST_MOUSE") != "1" || GetForegroundWindow() != game.Handle) return false;
         Point original = Cursor.Position, point = control.PointToScreen(new Point(8, control.Height / 2));
         try
         {
@@ -386,6 +385,31 @@ internal static class BlackjackOcrRunner
         }
         finally { SetCursorPos(original.X, original.Y); }
     }
+    private static void ExerciseManualDialog(BlackjackOcrForm form, CheckBox watching, CheckBox noSplit, bool resumes)
+    {
+        bool opened = false, correct = false, paused = false; int ticks = 0;
+        using (System.Windows.Forms.Timer closeManual = new System.Windows.Forms.Timer())
+        {
+            closeManual.Interval = 100;
+            closeManual.Tick += delegate
+            {
+                if (++ticks > 100) { closeManual.Stop(); form.Close(); return; }
+                foreach (Form open in Application.OpenForms)
+                {
+                    BlackjackForm manual = open as BlackjackForm;
+                    if (manual == null) continue;
+                    opened = true; paused = !watching.Checked && !noSplit.Checked; closeManual.Stop();
+                    ((ComboBox)manual.Controls.Find("blackjackDealer", false)[0]).SelectedItem = "Q";
+                    ((TextBox)manual.Controls.Find("blackjackCards", false)[0]).Text = "8 10";
+                    correct = ((Label)manual.Controls.Find("blackjackAdvice", false)[0]).Text == "ХВАТИТ";
+                    manual.Close(); break;
+                }
+            };
+            closeManual.Start(); OverlayClick(form.Controls.Find("visionManual", false)[0]);
+        }
+        Check(opened && correct && paused, "manual dialog opens, pauses capture and calculates from entered cards");
+        Check(watching.Checked == resumes && !noSplit.Checked, "manual dialog restores observation without the old confirmation");
+    }
     private static void FormTests(string temp)
     {
         bool authorized = true; FakeTextReader text = new FakeTextReader();
@@ -395,8 +419,8 @@ internal static class BlackjackOcrRunner
         {
             game.Text = "Dummy game for overlay test"; game.Show(); game.Activate(); Application.DoEvents();
             bool focused = SetForegroundWindow(game.Handle) && GetForegroundWindow() == game.Handle;
-            if (Environment.GetEnvironmentVariable("BLACKJACK_TEST_MOUSE") == "1")
-                Check(focused, "dummy game can be focused for real mouse test");
+            if (Environment.GetEnvironmentVariable("BLACKJACK_TEST_MOUSE") == "1" && !focused)
+                Console.WriteLine("Real pointer/foreground test skipped: this runner has no focusable interactive desktop. Message-level overlay tests still run.");
             form.Show(); Application.DoEvents();
             if (focused) Check(GetForegroundWindow() == game.Handle, "showing the overlay does not activate it");
             CheckBox watching = (CheckBox)form.Controls.Find("visionWatching", false)[0];
@@ -422,6 +446,10 @@ internal static class BlackjackOcrRunner
             OverlayClick(settings);
             Check(form.Height == compactHeight && !history.Visible, "options collapse back to compact mode");
             if (focused) Check(GetForegroundWindow() == game.Handle, "operating overlay settings preserves foreground");
+            OverlayClick(noSplit);
+            Check(!noSplit.Checked, "a disabled confirmation cannot be clicked before a fresh frame");
+            ExerciseManualDialog(form, watching, noSplit, false);
+            if (focused) { game.Activate(); SetForegroundWindow(game.Handle); Application.DoEvents(); }
             history.Checked = true; highlight.Checked = true; capture.Enabled = true;
             if (!PhysicalOverlayClick(watching, game)) OverlayClick(watching);
             Check(watching.Checked, "non-activating click starts observation");
@@ -431,11 +459,22 @@ internal static class BlackjackOcrRunner
             Check(noSplit.Checked, "non-activating click confirms the displayed hand");
             if (focused) Check(GetForegroundWindow() == game.Handle, "confirming does not take the game focus");
             PumpUntil(delegate { return answer.Text == "ХВАТИТ"; }, 15000, "two fresh OCR observations produce an advisory stand");
+            string screenshots = Environment.GetEnvironmentVariable("RMACRO_UI_SCREENSHOTS");
+            if (!String.IsNullOrEmpty(screenshots))
+            {
+                Directory.CreateDirectory(screenshots);
+                using (Bitmap image = new Bitmap(form.Width, form.Height))
+                { form.DrawToBitmap(image, new Rectangle(Point.Empty, form.Size)); image.Save(Path.Combine(screenshots, "blackjack-overlay.png")); }
+            }
             Check(highlight.Checked && form.OwnedForms.Length == 1 && form.OwnedForms[0].Visible, "a stable advice shows the highlight");
             string log = Path.Combine(temp, "BlackjackHelper", "blackjack_log.csv");
             Check(File.Exists(log) && File.ReadAllLines(log).Length == 2, "opt-in history records one advice without screenshots");
             Thread.Sleep(900); Application.DoEvents();
             Check(File.ReadAllLines(log).Length == 2, "unchanged advice is not repeatedly logged");
+            ExerciseManualDialog(form, watching, noSplit, true);
+            PumpUntil(delegate { return noSplit.Enabled; }, 15000, "fresh frame after returning from manual input");
+            noSplit.Checked = true;
+            PumpUntil(delegate { return answer.Text == "ХВАТИТ"; }, 15000, "manual input requires fresh confirmation");
             text.Hand = "Ваша рука: 18";
             PumpUntil(delegate { return !noSplit.Checked && answer.Text != "ХВАТИТ"; }, 10000, "a changed hand clears advice and confirmation");
             text.Hand = "Ваша рука: 19";

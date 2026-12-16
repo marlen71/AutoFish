@@ -377,13 +377,17 @@ namespace RMacro
             if (IsDisposed || !watching.Checked || !HasAccess() || epoch != Interlocked.CompareExchange(ref generation, 0, 0) ||
                 started <= lastProcessedStart) return;
             lastProcessedStart = started;
-            string current; Rectangle gameNow;
+            string current, invalid = null; Rectangle gameNow;
             IBlackjackCaptureLocation location = capture as IBlackjackCaptureLocation;
-            if (MillisecondsSince(started) > MaxFrameAgeMs || Bounds != helper || !capture.Ready(Bounds, out current) ||
-                (location != null && (!location.TryGameBounds(Bounds, out gameNow) || gameNow != game)))
+            if (MillisecondsSince(started) > MaxFrameAgeMs) invalid = "OCR дольше 1,5 с. Кадр устарел; используйте ручной ввод.";
+            else if (Bounds != helper) invalid = "Оверлей перемещён. Ожидание нового кадра.";
+            else if (!capture.Ready(Bounds, out current)) invalid = current;
+            else if (location != null && (!location.TryGameBounds(Bounds, out gameNow) || gameNow != game))
+                invalid = "Окно игры переместилось. Ожидание нового кадра.";
+            if (invalid != null)
             {
                 if (hadGameFocus) { hadGameFocus = false; Interlocked.Increment(ref generation); noSplit.Checked = false; }
-                ClearLive("Кадр устарел, игра потеряла фокус или положение окна изменилось."); return;
+                ClearLive(invalid); return;
             }
             if (unavailable)
             {

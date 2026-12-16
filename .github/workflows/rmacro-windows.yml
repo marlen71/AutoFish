@@ -92,6 +92,7 @@ jobs:
         shell: powershell
         env:
           BLACKJACK_TEST_MOUSE: '1'
+          RMACRO_UI_SCREENSHOTS: ${{ runner.temp }}/rmacro-screenshots
         run: .\rmacro\tests\Run-BlackjackOcr.ps1
 
       - name: Test trusted loader update selection

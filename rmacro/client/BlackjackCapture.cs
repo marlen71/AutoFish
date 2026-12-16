@@ -85,7 +85,7 @@ namespace RMacro
         internal static bool GameReady(Rectangle helper, out IntPtr window, out Rectangle bounds, out string reason)
         {
             bounds = Rectangle.Empty; window = GetForegroundWindow();
-            reason = "Переключитесь в открытое окно GTA5."; uint pid;
+            reason = "Переключитесь в окно GTA5."; uint pid;
             if (window == IntPtr.Zero) return false;
             GetWindowThreadProcessId(window, out pid);
             if (pid == 0) return false;
@@ -95,11 +95,11 @@ namespace RMacro
                     if (!IsGameProcess(process.ProcessName)) return false;
                 if (!Bounds(window, out bounds))
                 {
-                    reason = "Окно GTA5 должно быть полностью видно, 16:9, не меньше 1280×720; свёрнутый режим не поддерживается.";
+                    reason = "Окно GTA5: полностью видно, 16:9, от 1280×720.";
                     return false;
                 }
                 if (OverlapsImportantArea(bounds, helper))
-                { reason = "Окно помощника закрывает область OCR, карты или кнопки. Переместите его в сторону."; return false; }
+                { reason = "Оверлей закрывает OCR или карты. Перетащите его в сторону."; return false; }
                 reason = "GTA5 в фокусе"; return true;
             }
             catch (ArgumentException) { return false; }

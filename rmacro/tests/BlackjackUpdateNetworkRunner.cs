@@ -42,8 +42,16 @@ public static class BlackjackUpdateNetworkRunner
             if (form == null || form.GetType().Assembly.GetName().Name != "BlackjackProduct" ||
                 (bool)form.GetType().GetProperty("Visible").GetValue(form, null))
                 throw new InvalidOperationException("The downloaded module did not create its own unopened window.");
-            if (selected.Major == 0 && selected.Minor == 3 && form.GetType().Name != "BlackjackOcrForm")
-                throw new InvalidOperationException("The published 0.3.x module did not create the OCR window.");
+            if (selected.Major == 0 && (selected.Minor == 3 || selected.Minor == 4) && form.GetType().Name != "BlackjackOcrForm")
+                throw new InvalidOperationException("The published OCR module did not create its product window.");
+            if (selected.Major == 0 && selected.Minor == 4)
+            {
+                Type windowType = form.GetType();
+                if (windowType.GetProperty("FormBorderStyle").GetValue(form, null).ToString() != "None" ||
+                    (bool)windowType.GetProperty("ShowInTaskbar").GetValue(form, null) ||
+                    !(bool)windowType.GetProperty("TopMost").GetValue(form, null))
+                    throw new InvalidOperationException("The staged 0.4.x product is not the compact topmost overlay.");
+            }
             ((IDisposable)form).Dispose(); form = null;
             if (!(bool)product.GetType().GetMethod("Finish").Invoke(product, null))
                 throw new InvalidOperationException("The test product did not finish cleanly.");
